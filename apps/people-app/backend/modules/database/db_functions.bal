@@ -1659,7 +1659,7 @@ public isolated function updateBusinessUnit(int id, UpdateCompanyOrgChartEntityP
 
     sql:ExecutionResult result = check databaseClient->execute(query);
     if result.affectedRowCount == 0 {
-        return error EntityNotFoundError(string `Business unit with ID ${id} not found`);
+        return error EntityNotFoundError(string `Product group with ID ${id} not found`);
     }
 }
 
@@ -1773,7 +1773,7 @@ public isolated function updateBusinessUnitTeam(int id, UpdateMappingPayload pay
             updatedBy);
     sql:ExecutionResult result = check databaseClient->execute(query);
     if result.affectedRowCount == 0 {
-        return error EntityNotFoundError(string `Business unit team mapping with ID ${id} not found`);
+        return error EntityNotFoundError(string `Product group team mapping with ID ${id} not found`);
     }
 }
 
@@ -1804,7 +1804,7 @@ public isolated function updateBusinessUnitTeamSubTeam(int id, UpdateMappingPayl
             updatedBy);
     sql:ExecutionResult result = check databaseClient->execute(query);
     if result.affectedRowCount == 0 {
-        return error EntityNotFoundError(string `Business unit team sub-team mapping with ID ${id} not found`);
+        return error EntityNotFoundError(string `Product group team sub-team mapping with ID ${id} not found`);
     }
 }
 
@@ -1835,7 +1835,7 @@ public isolated function updateBusinessUnitTeamSubTeamUnit(int id, UpdateMapping
             updatedBy);
     sql:ExecutionResult result = check databaseClient->execute(query);
     if result.affectedRowCount == 0 {
-        return error EntityNotFoundError(string `Business unit team sub-team unit mapping with ID ${id} not found`);
+        return error EntityNotFoundError(string `Product group team sub-team unit mapping with ID ${id} not found`);
     }
 }
 

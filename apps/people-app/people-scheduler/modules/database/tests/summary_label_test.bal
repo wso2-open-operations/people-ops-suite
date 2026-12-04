@@ -56,3 +56,9 @@ function candidatesCarryTheirWorkLocation() {
         test:assertTrue(text.includes("e.work_location"), "the summary email names each employee's location");
     }
 }
+
+@test:Config {}
+function summaryNamesTheProductGroup() {
+    // HR renamed "Business Unit" to "Product Group"; the summary email names the field the way HR does.
+    test:assertEquals(readerFacingNames({"business_unit_id": 3}), ["Product group"]);
+}

@@ -462,7 +462,7 @@ isolated function validateBulkRow(int rowNumber, BulkEmployeeCsvRow row, BulkRef
         errors.push({row: rowNumber, 'field: CSV_FIELD_DESIGNATION, message: "Designation is required"});
     }
     if row.businessUnit.trim().length() == 0 {
-        errors.push({row: rowNumber, 'field: CSV_FIELD_BUSINESS_UNIT, message: "Business unit is required"});
+        errors.push({row: rowNumber, 'field: CSV_FIELD_BUSINESS_UNIT, message: "Product group is required"});
     }
     if row.team.trim().length() == 0 {
         errors.push({row: rowNumber, 'field: CSV_FIELD_TEAM, message: "Team is required"});
@@ -562,7 +562,7 @@ isolated function validateBulkRow(int rowNumber, BulkEmployeeCsvRow row, BulkRef
         errors.push({row: rowNumber, 'field: CSV_FIELD_DESIGNATION, message: "Unknown designation"});
     }
     if row.businessUnit.trim().length() > 0 && !refData.businessUnitIds.hasKey(normalizeKey(row.businessUnit)) {
-        errors.push({row: rowNumber, 'field: CSV_FIELD_BUSINESS_UNIT, message: "Unknown business unit"});
+        errors.push({row: rowNumber, 'field: CSV_FIELD_BUSINESS_UNIT, message: "Unknown product group"});
     }
     if row.team.trim().length() > 0 && !refData.teamIds.hasKey(normalizeKey(row.team)) {
         errors.push({row: rowNumber, 'field: CSV_FIELD_TEAM, message: "Unknown team"});

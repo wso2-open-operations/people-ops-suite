@@ -144,7 +144,7 @@ final readonly & map<string> SCHEDULABLE_COLUMNS = {
     "office_id": "Office",
     "team_id": "Team",
     "sub_team_id": "Sub team",
-    "business_unit_id": "Business unit",
+    "business_unit_id": "Product group",
     "unit_id": "Unit",
     "house_id": "House"
 };

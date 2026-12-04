@@ -1,6 +1,6 @@
 {
   "name": "people_app",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "dependencies": {
     "@asgardeo/auth-react": "5.1.2",

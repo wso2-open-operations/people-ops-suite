@@ -357,7 +357,7 @@ final map<string> & readonly COLUMN_HEADER_MAP = {
     "subTeam":               "Sub Team (Team and Sub Team)",
     "epfNumber":             "EPF Number (EPF)",
     "leadEmail":             "Email (Lead Email ID)",
-    "businessUnit":          "BU (Business Unit)",
+    "businessUnit":          "Product Group",
     "house":                 "House",
     "unit":                  "Unit",
     "office":                "Office",

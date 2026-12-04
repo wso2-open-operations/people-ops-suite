@@ -819,14 +819,14 @@ service http:InterceptableService / on new http:Listener(9090) {
                 log:printWarn("Unauthorized attempt to fetch inactive business units",
                         invokerEmail = userInfo.email);
                 return <http:Forbidden>{
-                    body: {message: "You are not authorized to view inactive business units"}
+                    body: {message: "You are not authorized to view inactive product groups"}
                 };
             }
         }
 
         database:BusinessUnit[]|error businessUnits = database:getBusinessUnits(includeInactive);
         if businessUnits is error {
-            string customErr = "Error while fetching Business Units";
+            string customErr = "Error while fetching product groups";
             log:printError(customErr, businessUnits);
             return <http:InternalServerError>{
                 body: {
@@ -2708,7 +2708,7 @@ service http:InterceptableService / on new http:Listener(9090) {
 
         int|error newId = database:createBusinessUnit(payload, userInfo.email);
         if newId is error {
-            string customErr = "Error occurred while creating business unit";
+            string customErr = "Error occurred while creating product group";
             log:printError(customErr, newId);
             return <http:InternalServerError>{body: {message: customErr}};
         }
@@ -2739,11 +2739,11 @@ service http:InterceptableService / on new http:Listener(9090) {
             boolean|error hasEmployees = database:hasActiveEmployeesInBusinessUnit(id);
             if hasEmployees is error {
                 log:printError("Error checking active employees in business unit", hasEmployees, id = id);
-                return <http:InternalServerError>{body: {message: "Error occurred while updating business unit"}};
+                return <http:InternalServerError>{body: {message: "Error occurred while updating product group"}};
             }
             if hasEmployees {
                 return <http:BadRequest>{
-                    body: {message: "Cannot deactivate: there are active employees or new joiners assigned to this business unit"}
+                    body: {message: "Cannot deactivate: there are active employees or new joiners assigned to this product group"}
                 };
             }
         }
@@ -2763,7 +2763,7 @@ service http:InterceptableService / on new http:Listener(9090) {
         }
         if updateResult is error {
             log:printError("Error occurred while updating business unit", updateResult, id = id);
-            return <http:InternalServerError>{body: {message: "Error occurred while updating business unit"}};
+            return <http:InternalServerError>{body: {message: "Error occurred while updating product group"}};
         }
         return http:OK;
     }
@@ -3291,7 +3291,7 @@ service http:InterceptableService / on new http:Listener(9090) {
 
         int|error newId = database:createBusinessUnitTeam(payload, userInfo.email);
         if newId is error {
-            string customErr = "Error occurred while creating business unit team mapping";
+            string customErr = "Error occurred while creating product group team mapping";
             log:printError(customErr, newId);
             return <http:InternalServerError>{body: {message: customErr}};
         }
@@ -3324,7 +3324,7 @@ service http:InterceptableService / on new http:Listener(9090) {
                 log:printError("Error checking active employees in business unit team mapping",
                         hasEmployees, id = id);
                 return <http:InternalServerError>{
-                    body: {message: "Error occurred while updating business unit team mapping"}
+                    body: {message: "Error occurred while updating product group team mapping"}
                 };
             }
             if hasEmployees {
@@ -3350,7 +3350,7 @@ service http:InterceptableService / on new http:Listener(9090) {
         if updateResult is error {
             log:printError("Error occurred while updating business unit team mapping", updateResult, id = id);
             return <http:InternalServerError>{
-                body: {message: "Error occurred while updating business unit team mapping"}
+                body: {message: "Error occurred while updating product group team mapping"}
             };
         }
         return http:OK;
@@ -3384,7 +3384,7 @@ service http:InterceptableService / on new http:Listener(9090) {
 
         int|error newId = database:createBusinessUnitTeamSubTeam(payload, userInfo.email);
         if newId is error {
-            string customErr = "Error occurred while creating business unit team sub-team mapping";
+            string customErr = "Error occurred while creating product group team sub-team mapping";
             log:printError(customErr, newId);
             return <http:InternalServerError>{body: {message: customErr}};
         }
@@ -3418,7 +3418,7 @@ service http:InterceptableService / on new http:Listener(9090) {
                 log:printError("Error checking active employees in business unit team sub-team mapping",
                         hasEmployees, id = id);
                 return <http:InternalServerError>{
-                    body: {message: "Error occurred while updating business unit team sub-team mapping"}
+                    body: {message: "Error occurred while updating product group team sub-team mapping"}
                 };
             }
             if hasEmployees {
@@ -3445,7 +3445,7 @@ service http:InterceptableService / on new http:Listener(9090) {
             log:printError("Error occurred while updating business unit team sub-team mapping",
                     updateResult, id = id);
             return <http:InternalServerError>{
-                body: {message: "Error occurred while updating business unit team sub-team mapping"}
+                body: {message: "Error occurred while updating product group team sub-team mapping"}
             };
         }
         return http:OK;
@@ -3479,7 +3479,7 @@ service http:InterceptableService / on new http:Listener(9090) {
 
         int|error newId = database:createBusinessUnitTeamSubTeamUnit(payload, userInfo.email);
         if newId is error {
-            string customErr = "Error occurred while creating business unit team sub-team unit mapping";
+            string customErr = "Error occurred while creating product group team sub-team unit mapping";
             log:printError(customErr, newId);
             return <http:InternalServerError>{body: {message: customErr}};
         }
@@ -3513,7 +3513,7 @@ service http:InterceptableService / on new http:Listener(9090) {
                 log:printError("Error checking active employees in business unit team sub-team unit mapping",
                         hasEmployees, id = id);
                 return <http:InternalServerError>{
-                    body: {message: "Error occurred while updating business unit team sub-team unit mapping"}
+                    body: {message: "Error occurred while updating product group team sub-team unit mapping"}
                 };
             }
             if hasEmployees {
@@ -3540,7 +3540,7 @@ service http:InterceptableService / on new http:Listener(9090) {
             log:printError("Error occurred while updating business unit team sub-team unit mapping",
                     updateResult, id = id);
             return <http:InternalServerError>{
-                body: {message: "Error occurred while updating business unit team sub-team unit mapping"}
+                body: {message: "Error occurred while updating product group team sub-team unit mapping"}
             };
         }
         return http:OK;
