@@ -1,0 +1,11 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: careers-app-v2-backend
+endpoints:
+- name: default-endpoint
+  displayName: Default Endpoint
+  port: 9090
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
