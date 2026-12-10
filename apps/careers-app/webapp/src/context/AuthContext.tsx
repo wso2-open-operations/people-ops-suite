@@ -17,13 +17,14 @@
 import { useAuthContext } from "@asgardeo/auth-react";
 import { useIdleTimer } from "react-idle-timer";
 
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import PreLoader from "@component/common/PreLoader";
 import SessionWarningDialog from "@component/common/SessionWarningDialog";
 import { setUserAuthData } from "@slices/authSlice/auth";
 import { useAppDispatch } from "@slices/store";
-import { noteSignInStarted, setTokenRenewer } from "@utils/profileService";
+import { APIService } from "@utils/apiService";
+import { noteSignInStarted } from "@utils/session";
 
 type AuthContextType = {
   // Opens the sign-in page; the email, when given, is filled in there.
@@ -31,11 +32,6 @@ type AuthContextType = {
   appSignOut: () => void;
   // False for visitors browsing without an account.
   isSignedIn: boolean;
-  // The ID token for a signed-in user, or an empty string for a guest.
-  getToken: () => Promise<string>;
-  // A new ID token for a signed-in user whose token has expired, got without leaving the page. It fails when the
-  // sign-in cannot be renewed that way, and the user has to sign in again.
-  renewToken: () => Promise<string>;
 };
 
 const AuthContext = React.createContext<AuthContextType>({} as AuthContextType);
@@ -131,7 +127,7 @@ const AppAuthProvider = (props: { children: React.ReactNode }) => {
     try {
       return await sdk.current.getIDToken();
     } catch (error) {
-      // The request that gets this empty token is not sent, and the session is treated as ended.
+      // A request that gets this empty token asks for a new one first, and is not sent when there is none.
       console.error("The ID token could not be read", error);
       return "";
     }
@@ -148,15 +144,21 @@ const AppAuthProvider = (props: { children: React.ReactNode }) => {
     return sdk.current.getIDToken();
   }, []);
 
-  // The calls to the backend renew the ID token through this when it has run out.
-  useEffect(() => {
-    setTokenRenewer(renewToken);
-    return () => setTokenRenewer(null);
-  }, [renewToken]);
+  // The calls to the backend read the ID token through these, and renew it when it has run out. They are handed over in
+  // a layout effect: the pages under this provider send requests from their own passive effects, and every layout
+  // effect of a commit runs before any passive one, while this component's passive effects would run after theirs.
+  useLayoutEffect(() => {
+    APIService.setTokenProvider(getToken);
+    APIService.setTokenRenewer(renewToken);
+    return () => {
+      APIService.setTokenProvider(null);
+      APIService.setTokenRenewer(null);
+    };
+  }, [getToken, renewToken]);
 
   const authContext: AuthContextType = useMemo(
-    () => ({ appSignIn, appSignOut, isSignedIn: isAuthenticated, getToken, renewToken }),
-    [appSignIn, appSignOut, isAuthenticated, getToken, renewToken],
+    () => ({ appSignIn, appSignOut, isSignedIn: isAuthenticated }),
+    [appSignIn, appSignOut, isAuthenticated],
   );
 
   if (isLoading) {

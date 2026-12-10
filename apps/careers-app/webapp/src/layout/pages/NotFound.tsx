@@ -13,11 +13,10 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-
 import { Box, Button, Typography } from "@wso2/oxygen-ui";
 import { useNavigate } from "react-router-dom";
 
-const NotFoundPage = () => {
+const NotFound = () => {
   const navigate = useNavigate();
 
   return (
@@ -38,7 +37,9 @@ const NotFoundPage = () => {
       <Typography variant="h5" fontWeight={600}>
         Page Not Found
       </Typography>
-      <Typography color="text.secondary">The page you are looking for doesn&apos;t exist.</Typography>
+      <Typography color="text.secondary">
+        The page you are looking for doesn&apos;t exist.
+      </Typography>
       <Button variant="contained" onClick={() => navigate("/")} sx={{ mt: 1 }}>
         Go to Home
       </Button>
@@ -46,4 +47,4 @@ const NotFoundPage = () => {
   );
 };
 
-export default NotFoundPage;
+export default NotFound;
