@@ -41,6 +41,9 @@ public type EmailNotificationDetails record {|
     string subject;
     # Email body
     string body;
+    # Heading shown at the top of the email. Defaults to the subject; set it when the subject is kept from an earlier
+    # email (so replies thread together) but no longer describes this one, e.g. a cancellation
+    string? title = ();
 |};
 
 # Employee record.
@@ -59,4 +62,14 @@ public type LeavePayload record {|
 # Leave entity record.
 public type LeaveResponse record {|
     *database:LeaveResponse;
+|};
+
+# A person taking over part of the applicant's work during a leave, as shown in an email.
+public type HandoverDetails record {|
+    # Name of the person taking over
+    string name;
+    # Work email of the person taking over
+    string email;
+    # Short note on the work they take over
+    string note;
 |};

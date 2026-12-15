@@ -14,10 +14,12 @@
 // specific language governing permissions and limitations
 // under the License.
 import leave_service.database;
+import leave_service.email_layout;
 import leave_service.employee;
 
 import ballerina/http;
 import ballerina/log;
+import ballerina/time;
 
 configurable boolean isDebug = false;
 configurable boolean emailNotificationsEnabled = false;
@@ -33,9 +35,10 @@ final string appName = isDebug ? APP_NAME_DEV : APP_NAME;
 # + body - Email body
 # + recipients - Email recipients
 # + template - Email template (Base64 encoded HTML content).
+# + title - Heading at the top of the email, if it should differ from the subject
 # + return - Error if sending the email fails
 public isolated function processEmailNotification(string alertHeader, string subject, map<string> body,
-        string[] recipients, string? template = ()) returns error? {
+        string[] recipients, string? template = (), string? title = ()) returns error? {
 
     if !emailNotificationsEnabled {
         log:printInfo("Email notifications are disabled. Skipping the email alert.");
@@ -44,15 +47,9 @@ public isolated function processEmailNotification(string alertHeader, string sub
 
     string[] to = isDebug ? debugRecipients : getValidEmailRecipientsFromList(recipients);
 
-    // Build HTML email content
-    string htmlContent = string `
-        <html>
-            <body>
-                <p>${body.get("CONTENT")}</p>
-                <p><i>***This is a system-generated email***</i></p>
-            </body>
-        </html>
-    `;
+    // Build HTML email content: the content in the Leave App layout.
+    string htmlContent = email_layout:renderEmail(subject, getEmailEyebrow(alertHeader), body.get("CONTENT"),
+            time:utcToCivil(time:utcNow()).year, title);
 
     // Base64 encode the HTML content
     string encodedTemplate;
@@ -101,7 +98,7 @@ public isolated function sendLeaveNotification(EmailNotificationDetails details,
         ALERT_TYPE: ALERT_HEADER,
         CONTENT: details.body
     };
-    check processEmailNotification(ALERT_HEADER, details.subject, body, emailRecipients);
+    check processEmailNotification(ALERT_HEADER, details.subject, body, emailRecipients, title = details.title);
 }
 
 # Send an email alert to the given recipients when an additional comment is added to a leave.
@@ -117,7 +114,7 @@ public isolated function sendAdditionalComment(EmailNotificationDetails details,
         ALERT_TYPE: ALERT_HEADER,
         CONTENT: details.body
     };
-    check processEmailNotification(ALERT_HEADER, details.subject, body, emailRecipients);
+    check processEmailNotification(ALERT_HEADER, details.subject, body, emailRecipients, title = details.title);
 }
 
 # Generate the email content for a leave.
@@ -179,6 +176,10 @@ public isolated function generateContentForLeave(string token, string employeeEm
         }
     }
 
+    // A cancellation keeps the original subject, so it threads with the leave email; the heading says what happened.
+    if isCancel {
+        notificationDetails.title = LEAVE_CANCELLED_TITLE;
+    }
     return notificationDetails.cloneReadOnly();
 }
 
@@ -303,12 +304,14 @@ public isolated function generateContentForAdditionalComment(string subject, str
 
     string body = string `
             <p>
-                Additional Comment: ${additionalComment}
+                Additional Comment: ${escapeHtml(additionalComment)}
             <p>
         `;
+    // The subject is the leave email's, so the comment threads with it; the heading says what this email is.
     return {
         subject,
-        body
+        body,
+        title: ADDITIONAL_COMMENT_TITLE
     };
 }
 
@@ -320,9 +323,12 @@ public isolated function generateContentForAdditionalComment(string subject, str
 # + numberOfDays - Number of working days requested
 # + comment - Comment from the applicant, if any
 # + approvalUrl - Link to the page where the lead approves or rejects the request
+# + handovers - People taking over the applicant's work during the leave
+# + emergencyContact - Emergency contact number, if given
 # + return - EmailNotificationDetails record
 public isolated function approvalRequestContent(string employeeName, string startDate, string endDate,
-        float numberOfDays, string? comment, string approvalUrl) returns EmailNotificationDetails {
+        float numberOfDays, string? comment, string approvalUrl, HandoverDetails[] handovers = [],
+        string? emergencyContact = ()) returns EmailNotificationDetails {
 
     string period = getEmailLeavePeriod(startDate, endDate);
     string workingDays = getWorkingDaysText(numberOfDays);
@@ -338,7 +344,9 @@ public isolated function approvalRequestContent(string employeeName, string star
                 <br/><br/>
                 ${escapeHtml(employeeName)} has requested Other Authorized Leave ${period} (${workingDays}).
                 The request is waiting for the reporting lead's approval.${commentLine}
-                <br/><br/>
+            </p>
+            ${getHandoverSection(handovers, emergencyContact)}
+            <p>
                 The reporting lead can approve or reject the request in the Leave App:
                 <a href="${approvalUrl}">${approvalUrl}</a>
             </p>
@@ -422,10 +430,62 @@ isolated function getWorkingDaysText(float numberOfDays) returns string {
 #
 # + text - Text to escape
 # + return - Text with &, <, >, " and ' replaced by HTML entities
-isolated function escapeHtml(string text) returns string {
+public isolated function escapeHtml(string text) returns string {
     string escaped = re `&`.replaceAll(text, "&amp;");
     escaped = re `<`.replaceAll(escaped, "&lt;");
     escaped = re `>`.replaceAll(escaped, "&gt;");
     escaped = re `"`.replaceAll(escaped, "&quot;");
     return re `'`.replaceAll(escaped, "&#39;");
 }
+
+# Generate the HTML section of a leave email that lists who takes over the applicant's work and, if given, the
+# emergency contact number. User-typed text is escaped.
+#
+# + handovers - People taking over the applicant's work
+# + emergencyContact - Emergency contact number, if given
+# + return - HTML section, or an empty string when there is nothing to show
+public isolated function getHandoverSection(HandoverDetails[] handovers, string? emergencyContact) returns string {
+    email_layout:HandoverPerson[] people = from HandoverDetails handover in handovers
+        select {name: handover.name, email: handover.email, note: handover.note};
+    return email_layout:handoverPanel(people, "Who's covering") + email_layout:emergencyPanel(emergencyContact);
+}
+
+# Generate an HTML list of the people taking over the applicant's work, e.g.
+# "Jane Doe (jane@wso2.com): Payroll approvals for December". User-typed text is escaped.
+#
+# + handovers - People taking over the applicant's work
+# + return - HTML list, or "N/A" when there is no one
+public isolated function getHandoverListHtml(HandoverDetails[] handovers) returns string {
+    if handovers.length() == 0 {
+        return "N/A";
+    }
+    string items = "";
+    foreach HandoverDetails handover in handovers {
+        items += string `<li>${escapeHtml(handover.name)} (${escapeHtml(handover.email)}): ${
+            escapeHtml(handover.note)}</li>`;
+    }
+    return string `<ul>${items}</ul>`;
+}
+
+# Add the responsibility handover and the emergency contact number to the body of a leave email.
+#
+# + details - Leave email content
+# + handovers - People taking over the applicant's work
+# + emergencyContact - Emergency contact number, if given
+# + return - The email content with the handover section after the leave details
+public isolated function withHandoverSection(EmailNotificationDetails details, HandoverDetails[] handovers,
+        string? emergencyContact) returns readonly & EmailNotificationDetails {
+
+    return {
+        subject: details.subject,
+        body: details.body + getHandoverSection(handovers, emergencyContact),
+        title: details.title
+    };
+}
+
+# The label above an email's title: what kind of email it is.
+#
+# + alertHeader - The alert header the email is sent with
+# + return - The label
+isolated function getEmailEyebrow(string alertHeader) returns string =>
+    alertHeader == "" || alertHeader == ALERT_HEADER ? "Leave notification" : alertHeader;
