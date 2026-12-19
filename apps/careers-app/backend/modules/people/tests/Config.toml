@@ -1,0 +1,6 @@
+# Dummy values for the tests only: nothing here is a real endpoint or credential.
+[careers_app.people.peopleAppConfig]
+baseUrl = "http://localhost:9090"
+tokenUrl = "https://localhost/oauth2/token"
+clientId = "test-client-id"
+clientSecret = "test-client-secret"
