@@ -1258,6 +1258,36 @@ isolated function normalizedEmailSet(json emails) returns string[] {
     return unique.sort();
 }
 
+# A new joiner and the onboarding email template their offer's country and employment type pick.
+# The one place that rule lives, for the access check and the email build alike.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The joiner and their template (() when none matches); 404 when the application isn't a
+# new joiner; or 500
+isolated function newJoinerAndTemplate(int candidateVacancyId)
+        returns [ats:NewJoiner, database:OnboardingEmailTemplate?]|http:NotFound|http:InternalServerError {
+    ats:NewJoiner|error? joiner = ats:getNewJoiner(candidateVacancyId);
+    if joiner is error {
+        string customError = "Error getting the new joiner";
+        log:printError(customError, joiner, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if joiner is () {
+        return <http:NotFound>{body: {message: "This application isn't a new joiner"}};
+    }
+    string? countryCode = joiner.offerCountry;
+    database:OnboardingEmailTemplate|error? template = ();
+    if countryCode is string && countryCode.trim() != "" && joiner.employmentType.trim() != "" {
+        template = database:getOnboardingEmailTemplate(countryCode, joiner.employmentType);
+    }
+    if template is error {
+        string customError = "Error getting the onboarding email template";
+        log:printError(customError, template, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    return [joiner, template];
+}
+
 # Check the caller may work on a new joiner: an admin may on any, a recruiter on those whose
 # template names them.
 #
@@ -1273,27 +1303,13 @@ isolated function newJoinerAccess(authorization:CustomJwtPayload caller, int can
         log:printWarn("User is not authorized to work on new joiners", invokerEmail = caller.email);
         return <http:Forbidden>{body: {message: "You are not authorized to work on new joiners"}};
     }
-    ats:NewJoiner|error? joiner = ats:getNewJoiner(candidateVacancyId);
-    if joiner is error {
-        string customError = "Error getting the new joiner";
-        log:printError(customError, joiner, candidateVacancyId = candidateVacancyId);
-        return <http:InternalServerError>{body: {message: customError}};
+    [ats:NewJoiner, database:OnboardingEmailTemplate?]|http:NotFound|http:InternalServerError found =
+        newJoinerAndTemplate(candidateVacancyId);
+    if found !is [ats:NewJoiner, database:OnboardingEmailTemplate?] {
+        return found;
     }
-    if joiner is () {
-        return <http:NotFound>{body: {message: "This application isn't a new joiner"}};
-    }
-    // The template is looked up as the email build does, by the offer's country as it is.
-    string? countryCode = joiner.offerCountry;
-    database:OnboardingEmailTemplate|error? template = ();
-    if countryCode is string && countryCode.trim() != "" && joiner.employmentType.trim() != "" {
-        template = database:getOnboardingEmailTemplate(countryCode, joiner.employmentType);
-    }
-    if template is error {
-        string customError = "Error getting the onboarding email template";
-        log:printError(customError, template, candidateVacancyId = candidateVacancyId);
-        return <http:InternalServerError>{body: {message: customError}};
-    }
-    if !onboarding:canHandle(false, true, caller.email, template is () ? () : template.recruiter) {
+    database:OnboardingEmailTemplate? template = found[1];
+    if !onboarding:canHandle(false, true, caller.email, template?.recruiter) {
         log:printWarn("User is not the recruiter of this new joiner", invokerEmail = caller.email,
                 candidateVacancyId = candidateVacancyId);
         return <http:Forbidden>{body: {message: "You are not this new joiner's recruiter"}};
@@ -1308,26 +1324,13 @@ isolated function newJoinerAccess(authorization:CustomJwtPayload caller, int can
 # or no template matches; or 500
 isolated function buildOnboardingEmail(int candidateVacancyId)
         returns BuiltOnboardingEmail|http:NotFound|http:InternalServerError {
-    ats:NewJoiner|error? joiner = ats:getNewJoiner(candidateVacancyId);
-    if joiner is error {
-        string customError = "Error getting the new joiner";
-        log:printError(customError, joiner, candidateVacancyId = candidateVacancyId);
-        return <http:InternalServerError>{body: {message: customError}};
+    [ats:NewJoiner, database:OnboardingEmailTemplate?]|http:NotFound|http:InternalServerError found =
+        newJoinerAndTemplate(candidateVacancyId);
+    if found !is [ats:NewJoiner, database:OnboardingEmailTemplate?] {
+        return found;
     }
-    if joiner is () {
-        return <http:NotFound>{body: {message: "This application isn't a new joiner"}};
-    }
-
+    [ats:NewJoiner, database:OnboardingEmailTemplate?] [joiner, template] = found;
     string? countryCode = joiner.offerCountry;
-    database:OnboardingEmailTemplate|error? template = ();
-    if countryCode is string && countryCode.trim() != "" && joiner.employmentType.trim() != "" {
-        template = database:getOnboardingEmailTemplate(countryCode, joiner.employmentType);
-    }
-    if template is error {
-        string customError = "Error getting the onboarding email template";
-        log:printError(customError, template, candidateVacancyId = candidateVacancyId);
-        return <http:InternalServerError>{body: {message: customError}};
-    }
     if template is () {
         return <http:NotFound>{body: {message: onboarding:missingTemplateMessage(countryCode, joiner.employmentType)}};
     }

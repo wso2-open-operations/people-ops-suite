@@ -55,10 +55,6 @@ public isolated service class JwtInterceptor {
         // Internal roles are allowed on any resource (further scoped by per-resource checks in service.bal).
         string[] internalRoles = [authorizedRoles.EMPLOYEE_ROLE, authorizedRoles.ADMIN_ROLE,
             authorizedRoles.SERVICE_DESK_ROLE];
-        // An unset role is held by nobody, so a user group that happens to be blank doesn't get in.
-        if authorizedRoles.RECRUITMENT_ROLE.trim() != "" {
-            internalRoles.push(authorizedRoles.RECRUITMENT_ROLE);
-        }
         boolean hasInternalRole = false;
         foreach string userGroup in userInfo.groups {
             if internalRoles.indexOf(userGroup) !is () {
