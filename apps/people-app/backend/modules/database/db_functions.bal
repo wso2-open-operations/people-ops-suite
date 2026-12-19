@@ -2259,3 +2259,123 @@ isolated function toRecruitOnboardingEmail(RecruitOnboardingEmailRow row) return
         sentOn: row.sentOn
     };
 }
+
+# Read a new joiner's personal details and documents status.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved, () when the joiner has no row, or an error
+public isolated function getRecruitDocuments(int candidateVacancyId) returns RecruitDocuments|error? {
+    RecruitDocumentsRow|error row = databaseClient->queryRow(getRecruitDocumentsQuery(candidateVacancyId));
+    if row is sql:NoRowsError {
+        return;
+    }
+    return toRecruitDocuments(check row);
+}
+
+# Lock a new joiner's row for changing their documents, until the transaction ends.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved, `sql:NoRowsError` (returned as is) when the joiner has no row,
+# `DocumentsBusyError` when another request holds the row, or an error
+public transactional isolated function lockRecruitDocuments(int candidateVacancyId)
+        returns RecruitDocuments|error {
+    RecruitDocumentsRow|error row = databaseClient->queryRow(lockRecruitDocumentsQuery(candidateVacancyId));
+    if row is error && isRowBusy(row) {
+        return error DocumentsBusyError("These documents are already being changed", row);
+    }
+    return toRecruitDocuments(check row);
+}
+
+# Save a new joiner's personal details, putting their documents back in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + details - The personal details form
+# + updatedBy - Who saved it
+# + return - An error when it can't be saved
+public transactional isolated function savePersonalDetails(int candidateVacancyId, json details, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, savePersonalDetailsQuery(candidateVacancyId, details, updatedBy));
+}
+
+# Put a new joiner's documents in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - An error when it can't be changed
+public transactional isolated function markDocumentsInProgress(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsInProgressQuery(candidateVacancyId, updatedBy));
+}
+
+# Mark a new joiner's documents ready for verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - An error when it can't be changed
+public transactional isolated function markDocumentsReady(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsReadyQuery(candidateVacancyId, updatedBy));
+}
+
+# Record a new joiner's documents as verified.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + verifiedBy - Who verified them
+# + return - An error when it can't be recorded
+public transactional isolated function markDocumentsVerified(int candidateVacancyId, string verifiedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsVerifiedQuery(candidateVacancyId, verifiedBy));
+}
+
+# Undo a verification, putting the documents back in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who undid it
+# + return - An error when it can't be undone
+public transactional isolated function undoDocumentsVerification(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, undoDocumentsVerificationQuery(candidateVacancyId, updatedBy));
+}
+
+# Read where each of these new joiners' documents stand.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners
+# + return - `IN_PROGRESS`, `READY` or `VERIFIED` by application ID, leaving out joiners with no
+# status, or an error
+public isolated function getDocumentsStatuses(int[] candidateVacancyIds) returns map<string>|error {
+    if candidateVacancyIds.length() == 0 {
+        return {};
+    }
+    stream<DocumentsStatusRow, sql:Error?> rows =
+        databaseClient->query(getDocumentsStatusesQuery(candidateVacancyIds));
+    return check map from DocumentsStatusRow row in rows
+        select [row.candidateVacancyId.toString(), row.status];
+}
+
+# Run an update that must change exactly one new joiner's row.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + query - The update
+# + return - An error when it fails or does not change exactly one row
+transactional isolated function changeOneDocumentsRow(int candidateVacancyId, sql:ParameterizedQuery query)
+        returns error? {
+    sql:ExecutionResult result = check databaseClient->execute(query);
+    if result.affectedRowCount != 1 {
+        return error(string `The documents of application ${candidateVacancyId} were not changed: no such row`);
+    }
+}
+
+# A `recruit` row's documents with the details' JSON text parsed.
+#
+# + row - The row as the database returns it
+# + return - The saved documents, or an error when the details' JSON can't be parsed
+isolated function toRecruitDocuments(RecruitDocumentsRow row) returns RecruitDocuments|error {
+    string? text = row.personalDetails;
+    return {
+        onboardingEmailStatus: row.onboardingEmailStatus,
+        personalDetails: text is string ? check text.fromJsonString() : (),
+        status: row.status,
+        verifiedBy: row.verifiedBy,
+        verifiedOn: row.verifiedOn
+    };
+}

@@ -1869,3 +1869,43 @@ type RecruitOnboardingEmailRow record {|
 
 # Another send holds the new joiner's row: their onboarding email is being sent right now.
 public type OnboardingEmailBusyError distinct error;
+
+# A new joiner's personal details and documents status, kept in `recruit`.
+public type RecruitDocuments record {|
+    # `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT`, or () when no email is saved; documents
+    # open once it is sent
+    string? onboardingEmailStatus;
+    # The personal details form as saved; () when nothing is saved
+    json personalDetails;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`, or () when the joiner has not started
+    string? status;
+    # Who verified the documents, once verified
+    string? verifiedBy;
+    # When they were verified, "yyyy-MM-dd HH:mm:ss", once verified
+    string? verifiedOn;
+|};
+
+# A `recruit` row's documents as the database returns it, with the details as JSON text.
+type RecruitDocumentsRow record {|
+    # The email status as stored: `DRAFT`, `SENT` or ()
+    string? onboardingEmailStatus;
+    # The saved details as JSON text, or () when nothing is saved
+    string? personalDetails;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`, or ()
+    string? status;
+    # Who verified the documents, once verified
+    string? verifiedBy;
+    # When they were verified, once verified
+    string? verifiedOn;
+|};
+
+# One new joiner's documents status, from `recruit`.
+type DocumentsStatusRow record {|
+    # ATS application ID of the new joiner
+    int candidateVacancyId;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`
+    string status;
+|};
+
+# Another request holds the new joiner's row: their documents are being changed right now.
+public type DocumentsBusyError distinct error;

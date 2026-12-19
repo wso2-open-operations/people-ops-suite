@@ -3582,3 +3582,114 @@ isolated function markOnboardingEmailSentQuery(int candidateVacancyId, json sent
                 updated_by = ${sentBy}
             WHERE candidate_vacancy_id = ${candidateVacancyId} AND NOT (onboarding_email_status <=> 'SENT')`;
 }
+
+# The personal details and documents status kept for one new joiner, with the email status that
+# says whether documents are open. The details are read as JSON text: the MySQL connector fails on
+# a NULL JSON column read into json.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - Parameterized query returning what is saved
+isolated function getRecruitDocumentsQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    `SELECT
+        onboarding_email_status AS onboardingEmailStatus,
+        CAST(personal_details AS CHAR) AS personalDetails,
+        documents_status AS status,
+        documents_verified_by AS verifiedBy,
+        DATE_FORMAT(documents_verified_on, '%Y-%m-%d %H:%i:%s') AS verifiedOn
+     FROM recruit
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# The documents of one new joiner, locking their row until the transaction ends. NOWAIT makes a
+# second request fail at once while the first holds the row.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - Parameterized query returning what is saved, with the row locked
+isolated function lockRecruitDocumentsQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    sql:queryConcat(getRecruitDocumentsQuery(candidateVacancyId), ` FOR UPDATE NOWAIT`);
+
+# The documents status of each of these new joiners that has one. The New Joiners list comes from
+# the ATS database, so it can't be joined with recruit: this reads a page at once.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners; at least one, as MySQL refuses
+# an empty IN ()
+# + return - Parameterized query returning each ID with its status
+isolated function getDocumentsStatusesQuery(int[] candidateVacancyIds) returns sql:ParameterizedQuery =>
+    sql:queryConcat(`SELECT candidate_vacancy_id AS candidateVacancyId, documents_status AS status
+     FROM recruit
+     WHERE documents_status IS NOT NULL AND candidate_vacancy_id IN (`,
+            sql:arrayFlattenQuery(candidateVacancyIds), `)`);
+
+# Save a new joiner's personal details. The documents go back to in progress, and any verification
+# is cleared, as the details changed after it.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + details - The personal details form
+# + updatedBy - Who saved it
+# + return - Parameterized query saving the details
+isolated function savePersonalDetailsQuery(int candidateVacancyId, json details, string updatedBy)
+        returns sql:ParameterizedQuery {
+    string detailsJson = details.toJsonString();
+    return `UPDATE recruit
+            SET personal_details = CAST(${detailsJson} AS JSON),
+                documents_status = 'IN_PROGRESS',
+                documents_verified_by = NULL,
+                documents_verified_on = NULL,
+                updated_by = ${updatedBy}
+            WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+}
+
+# Put a new joiner's documents in progress, clearing any verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - Parameterized query changing the status
+isolated function markDocumentsInProgressQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'IN_PROGRESS',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Mark a new joiner's documents ready for verification, clearing any verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - Parameterized query changing the status
+isolated function markDocumentsReadyQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'READY',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Record a new joiner's documents as verified, with who and when.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + verifiedBy - Who verified them
+# + return - Parameterized query recording the verification
+isolated function markDocumentsVerifiedQuery(int candidateVacancyId, string verifiedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'VERIFIED',
+         documents_verified_by = ${verifiedBy},
+         documents_verified_on = CURRENT_TIMESTAMP(6),
+         updated_by = ${verifiedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Undo a verification: the documents go back to in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who undid it
+# + return - Parameterized query undoing the verification
+isolated function undoDocumentsVerificationQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'IN_PROGRESS',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;

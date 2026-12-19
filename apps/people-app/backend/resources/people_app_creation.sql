@@ -259,6 +259,13 @@ CREATE TABLE `recruit` (
   `onboarding_email_status` VARCHAR(10) NULL,
   `onboarding_email_sent_by` VARCHAR(254) NULL,
   `onboarding_email_sent_on` TIMESTAMP(6) NULL,
+  -- The personal details form the new joiner filled in. NULL until they save it.
+  `personal_details` JSON NULL,
+  -- 'IN_PROGRESS', 'READY' or 'VERIFIED'; NULL until the new joiner starts. Only after the
+  -- onboarding email is sent.
+  `documents_status` VARCHAR(12) NULL,
+  `documents_verified_by` VARCHAR(254) NULL,
+  `documents_verified_on` TIMESTAMP(6) NULL,
   `created_by` VARCHAR(254) NOT NULL,
   `created_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   `updated_by` VARCHAR(254) NOT NULL,
@@ -273,7 +280,15 @@ CREATE TABLE `recruit` (
   -- Who sent it and when are set together, exactly when it is sent
   CONSTRAINT `chk_recruit_onboarding_email_sent`
     CHECK ((`onboarding_email_status` <=> 'SENT') = (`onboarding_email_sent_by` IS NOT NULL)
-       AND (`onboarding_email_status` <=> 'SENT') = (`onboarding_email_sent_on` IS NOT NULL))
+       AND (`onboarding_email_status` <=> 'SENT') = (`onboarding_email_sent_on` IS NOT NULL)),
+  CONSTRAINT `chk_recruit_documents_status`
+    CHECK (`documents_status` IN ('IN_PROGRESS', 'READY', 'VERIFIED')),
+  -- Who verified and when are set together, exactly when verified
+  CONSTRAINT `chk_recruit_documents_verified`
+    CHECK ((`documents_status` <=> 'VERIFIED') = (`documents_verified_by` IS NOT NULL AND `documents_verified_on` IS NOT NULL)),
+  -- Documents open only once the onboarding email is sent
+  CONSTRAINT `chk_recruit_documents_open`
+    CHECK (`documents_status` IS NULL OR `onboarding_email_status` = 'SENT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- House table
