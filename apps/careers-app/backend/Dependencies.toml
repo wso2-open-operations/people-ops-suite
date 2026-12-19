@@ -383,7 +383,6 @@ dependencies = [
 modules = [
 	{org = "wso2", packageName = "careers_app", moduleName = "careers_app"},
 	{org = "wso2", packageName = "careers_app", moduleName = "careers_app.apply"},
-	{org = "wso2", packageName = "careers_app", moduleName = "careers_app.documents"},
 	{org = "wso2", packageName = "careers_app", moduleName = "careers_app.jwt"},
 	{org = "wso2", packageName = "careers_app", moduleName = "careers_app.people"},
 	{org = "wso2", packageName = "careers_app", moduleName = "careers_app.types"},

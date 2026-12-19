@@ -16,13 +16,3 @@ clientSecret = ""
 # [careers_app.jwt]
 # signedInMaxPerUser = 60
 # signedInWindowSeconds = 60
-
-# Optional: the onboarding documents step, closed until documentsEnabled is true. Its storage settings are needed only
-# then; the SAS token needs create, write and read permission.
-# [careers_app.documents]
-# documentsEnabled = false
-#
-# [careers_app.documents.storageConfig]
-# baseUrl = ""
-# container = ""
-# sasToken = ""
