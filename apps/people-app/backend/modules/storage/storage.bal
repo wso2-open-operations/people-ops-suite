@@ -41,9 +41,10 @@ final http:Client storageClient = check new (
     {httpVersion: http:HTTP_1_1, timeout: STORAGE_TIMEOUT_SECONDS}
 );
 
+// Never chunked: Azure's Put Blob needs a Content-Length, and the client otherwise chunks any body of 8 KB or more.
 final http:Client documentsClient = check new (
     documentsStorageConfig.baseUrl == "" ? CLOSED_STORAGE_URL : documentsStorageConfig.baseUrl,
-    {httpVersion: http:HTTP_1_1, timeout: STORAGE_TIMEOUT_SECONDS}
+    {httpVersion: http:HTTP_1_1, http1Settings: {chunking: http:CHUNKING_NEVER}, timeout: STORAGE_TIMEOUT_SECONDS}
 );
 
 # List the files directly inside a folder, by name. Files in its subfolders are left out, and

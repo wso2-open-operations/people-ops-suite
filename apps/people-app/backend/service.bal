@@ -17,10 +17,12 @@
 import people.ats;
 import people.authorization;
 import people.database;
+import people.documents;
 import people.email;
 import people.onboarding;
 import people.promotion;
 import people.qr;
+import people.storage;
 import people.wso2_coin;
 
 // Temporarily disabled together with the Asgardeo/SCIM provisioning blocks in the onboarding
@@ -83,7 +85,8 @@ isolated function canReadAnyEmployee(authorization:CustomJwtPayload userInfo) re
     || authorization:checkPermissions([authorization:authorizedRoles.EMPLOYEE_VIEW_ROLE], userInfo.groups)
     || authorization:checkPermissions([authorization:authorizedRoles.RESIGNATION_ROLE], userInfo.groups);
 
-service http:InterceptableService / on new http:Listener(9090) {
+// A candidate's upload is the largest request: the listener refuses anything larger, rather than read it.
+service http:InterceptableService / on new http:Listener(9090, requestLimits = {maxEntityBodySize: MAX_REQUEST_BYTES}) {
 
     # Service initialization.
     function init() {
@@ -1393,6 +1396,236 @@ service http:InterceptableService / on new http:Listener(9090) {
             return <OnboardingEmailSent>{body: view};
         }
         return view;
+    }
+
+    # A candidate's documents step, for the Careers app: where it stands, their saved personal details
+    # and their uploaded files. Before the onboarding email is sent, only its status.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents, or 404 when the application isn't a new joiner or isn't the candidate's
+    resource function get careers/new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns documents:CandidateDocuments|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        return candidateDocumentsOrError(candidateVacancyId);
+    }
+
+    # Saves a candidate's personal details. Required fields may be empty until they mark it complete.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + details - The personal details form
+    # + return - The documents, 400 saying what to fix, 404 when the application isn't the candidate's
+    # or the step isn't open, or 409 when verified or being changed
+    resource function put careers/new\-joiners/[int candidateVacancyId]/documents/personal\-details(
+            http:RequestContext ctx, @http:Header {name: "x-candidate-email"} string candidateEmail,
+            documents:PersonalDetails details)
+        returns documents:CandidateDocuments|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        string? problem = documents:savedDetailsProblem(details);
+        if problem is string {
+            return <http:BadRequest>{body: {message: problem}};
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            _ = check lockOpenDocuments(candidateVacancyId);
+            check database:savePersonalDetails(candidateVacancyId, details.toJson(), candidateEmail.trim());
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        return candidateDocumentsOrError(candidateVacancyId);
+    }
+
+    # Uploads one of a candidate's files: a PDF, JPG, PNG, DOCX or XLSX of up to 10 MB, in the multipart
+    # part named `file`. Its status goes to in progress before the file is stored, and stays as it was if
+    # storing fails.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + req - The upload
+    # + replace - Replace a file with the same name, rather than refusing it
+    # + return - The documents; 400 for a bad file or one too many; 404 when the application isn't the
+    # candidate's or the step isn't open; 409 when the name exists, or when verified or being changed;
+    # or 413 when the file is too large
+    resource function post careers/new\-joiners/[int candidateVacancyId]/documents/files(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail, http:Request req, boolean replace = false)
+        returns CandidateDocumentsOk|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict|http:PayloadTooLarge
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        UploadedFile|http:BadRequest|http:PayloadTooLarge uploaded = uploadedFile(req);
+        if uploaded !is UploadedFile {
+            return uploaded;
+        }
+        UploadedFile file = uploaded;
+        string? nameProblem = storage:documentNameProblem(file.name);
+        if nameProblem is string {
+            return <http:BadRequest>{body: {message: nameProblem}};
+        }
+        string? contentType = documents:fileTypeOf(file.content, file.name);
+        if contentType is () {
+            return <http:BadRequest>{body: {message: documents:FILE_TYPE_MESSAGE}};
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            _ = check lockOpenDocuments(candidateVacancyId);
+            storage:StoredFile[] existing = check storage:listDocuments(candidateVacancyId);
+            boolean exists = existing.map(stored => stored.name).indexOf(file.name) !is ();
+            if exists && !replace {
+                fail error DocumentsChangeError(string `A file named ${file.name} already exists`,
+                    status = http:STATUS_CONFLICT);
+            }
+            if !exists && existing.length() >= documents:MAX_FILES {
+                fail error DocumentsChangeError(documents:FILE_COUNT_MESSAGE, status = http:STATUS_BAD_REQUEST);
+            }
+            check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
+            check storage:writeDocument(candidateVacancyId, file.name, file.content, contentType);
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        documents:CandidateDocuments|http:InternalServerError changed = candidateDocumentsOrError(candidateVacancyId);
+        if changed is documents:CandidateDocuments {
+            return <CandidateDocumentsOk>{body: changed};
+        }
+        return changed;
+    }
+
+    # Deletes one of a candidate's files. Its status goes to in progress before the file is deleted, and
+    # stays as it was if deleting fails. A file that is already gone counts as deleted.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + path - The file's name, as the one segment after `files/`. A rest parameter, because a single path
+    # parameter is decoded twice: `100%25.pdf` would be refused and `a%2541.pdf` would name `aA.pdf`
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents; 404 when the application isn't the candidate's, the step isn't open or
+    # the name can't be a file's; or 409 when verified or being changed
+    resource function delete careers/new\-joiners/[int candidateVacancyId]/documents/files/[string... path](
+            http:RequestContext ctx, @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns documents:CandidateDocuments|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        // No file can have a name the upload refuses.
+        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            _ = check lockOpenDocuments(candidateVacancyId);
+            check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
+            check storage:deleteDocument(candidateVacancyId, name);
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        return candidateDocumentsOrError(candidateVacancyId);
+    }
+
+    # Marks a candidate's documents complete, ready for People Ops to verify, once every required
+    # personal details field is saved and at least one file is uploaded. Documents already marked
+    # complete stay so.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents; 400 saying what is missing; 404 when the application isn't the
+    # candidate's or the step isn't open; or 409 when verified or being changed
+    resource function post careers/new\-joiners/[int candidateVacancyId]/documents/complete(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns CandidateDocumentsOk|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
+            if locked.status != documents:READY {
+                storage:StoredFile[] files = check storage:listDocuments(candidateVacancyId);
+                string? missing = documents:missingForComplete(check savedPersonalDetails(locked), files.length());
+                if missing is string {
+                    fail error DocumentsChangeError(missing, status = http:STATUS_BAD_REQUEST);
+                }
+                check database:markDocumentsReady(candidateVacancyId, candidateEmail.trim());
+            }
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        documents:CandidateDocuments|http:InternalServerError changed = candidateDocumentsOrError(candidateVacancyId);
+        if changed is documents:CandidateDocuments {
+            return <CandidateDocumentsOk>{body: changed};
+        }
+        return changed;
     }
 
     # Bulk-creates employees from an uploaded CSV file.

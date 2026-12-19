@@ -16,6 +16,7 @@
 import people.ats;
 import people.authorization;
 import people.database;
+import people.documents;
 import people.email;
 import people.onboarding;
 import people.promotion;
@@ -25,6 +26,7 @@ import ballerina/data.csv;
 import ballerina/http;
 import ballerina/log;
 import ballerina/mime;
+import ballerina/sql;
 import ballerina/time;
 
 # Generate the next employee ID for the given payload.
@@ -1529,3 +1531,167 @@ isolated function withOnboardingEmailStatus(ats:NewJoiner[] newJoiners, map<stri
         returns NewJoinerListItem[] =>
     from ats:NewJoiner joiner in newJoiners
     select {...joiner, onboardingEmailStatus: statuses[joiner.candidateVacancyId.toString()]};
+
+# The file in a candidate's upload: the multipart part named `file`, with the name its
+# Content-Disposition gives.
+#
+# + req - The upload request
+# + return - The file; 400 when there is no such part or it can't be read; 413 when it is over the size limit
+isolated function uploadedFile(http:Request req) returns UploadedFile|http:BadRequest|http:PayloadTooLarge {
+    mime:Entity[]|error parts = req.getBodyParts();
+    if parts is error {
+        return <http:BadRequest>{body: {message: "Send the file as multipart form data"}};
+    }
+    foreach mime:Entity part in parts {
+        string|mime:HeaderNotFoundError header = part.getHeader(mime:CONTENT_DISPOSITION);
+        if header is mime:HeaderNotFoundError {
+            continue;
+        }
+        mime:ContentDisposition disposition = mime:getContentDispositionObject(header);
+        if disposition.name != "file" {
+            continue;
+        }
+        byte[]|error content = part.getByteArray();
+        if content is error {
+            return <http:BadRequest>{body: {message: "Failed to read the uploaded file"}};
+        }
+        if content.length() > documents:MAX_FILE_BYTES {
+            return <http:PayloadTooLarge>{body: {message: documents:FILE_SIZE_MESSAGE}};
+        }
+        return {name: utf8FileName(disposition.fileName), content};
+    }
+    return <http:BadRequest>{body: {message: "Missing 'file' field in multipart form data"}};
+}
+
+# A multipart file name as the browser wrote it. Browsers write the name's UTF-8 bytes, and the
+# multipart parser reads each byte as a character of its own, so "é" arrives as "Ã©".
+#
+# + name - The file name as parsed
+# + return - The name read as UTF-8, or as parsed when it isn't UTF-8
+isolated function utf8FileName(string name) returns string {
+    byte[] bytes = [];
+    foreach int codePoint in name.toCodePointInts() {
+        if codePoint > 255 {
+            return name;
+        }
+        bytes.push(<byte>codePoint);
+    }
+    string|error decoded = string:fromBytes(bytes);
+    return decoded is string ? decoded : name;
+}
+
+# The new joiner a candidate's request is about, when the email they signed in with is the one on the
+# application. Anyone else's application answers as if there were none, so it gives nothing away.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + candidateEmail - The email the candidate signed in with
+# + return - The new joiner; 404 when the application isn't a new joiner or isn't the candidate's; or 500
+isolated function candidateNewJoiner(int candidateVacancyId, string candidateEmail)
+        returns ats:NewJoiner|http:NotFound|http:InternalServerError {
+    ats:NewJoiner|error? joiner = ats:getNewJoiner(candidateVacancyId);
+    if joiner is error {
+        string customError = "Error getting the application";
+        log:printError(customError, joiner, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if joiner is () {
+        return <http:NotFound>{body: {message: "Application not found"}};
+    }
+    if !documents:emailMatches(joiner.personalEmail, candidateEmail) {
+        // No addresses in the log: they are the candidate's personal ones.
+        log:printWarn("The candidate's email isn't the one on the application", candidateVacancyId = candidateVacancyId);
+        return <http:NotFound>{body: {message: "Application not found"}};
+    }
+    return joiner;
+}
+
+# What a candidate sees of their documents: where the step stands, the saved details and the uploaded
+# files. Before the step opens, only its status.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The documents, or an error
+isolated function candidateDocuments(int candidateVacancyId) returns documents:CandidateDocuments|error {
+    database:RecruitDocuments? saved = check database:getRecruitDocuments(candidateVacancyId);
+    string status = documents:statusOf(saved?.onboardingEmailStatus, saved?.status);
+    if status == documents:NOT_OPEN {
+        return {status, personalDetails: (), files: []};
+    }
+    documents:PersonalDetails? personalDetails = saved is () ? () : check savedPersonalDetails(saved);
+    documents:DocumentFile[] files = [];
+    foreach storage:StoredFile file in check storage:listDocuments(candidateVacancyId) {
+        files.push({name: file.name, size: file.size, uploadedOn: check documents:uploadedOn(file.lastModified)});
+    }
+    return {status, personalDetails, files};
+}
+
+# `candidateDocuments`, with a failure logged and turned into a 500.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The documents, or 500
+isolated function candidateDocumentsOrError(int candidateVacancyId)
+        returns documents:CandidateDocuments|http:InternalServerError {
+    documents:CandidateDocuments|error found = candidateDocuments(candidateVacancyId);
+    if found is error {
+        string customError = "Error getting the documents";
+        log:printError(customError, found, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    return found;
+}
+
+# The personal details a new joiner saved.
+#
+# + saved - What is saved for the new joiner
+# + return - The details, () when none are saved, or an error when they can't be read
+isolated function savedPersonalDetails(database:RecruitDocuments saved) returns documents:PersonalDetails?|error =>
+    saved.personalDetails.cloneWithType();
+
+# Lock a new joiner's documents for a change by the candidate, until the transaction ends. The step must
+# be open and not verified.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved; a `DocumentsChangeError` when the step isn't open (404) or is verified (409);
+# `database:DocumentsBusyError` when another change holds the row; or an error
+transactional isolated function lockOpenDocuments(int candidateVacancyId) returns database:RecruitDocuments|error {
+    database:RecruitDocuments|error saved = database:lockRecruitDocuments(candidateVacancyId);
+    if saved is sql:NoRowsError {
+        return error DocumentsChangeError(documents:NOT_OPEN_MESSAGE, status = http:STATUS_NOT_FOUND);
+    }
+    database:RecruitDocuments locked = check saved;
+    string status = documents:statusOf(locked.onboardingEmailStatus, locked.status);
+    if status == documents:NOT_OPEN {
+        return error DocumentsChangeError(documents:NOT_OPEN_MESSAGE, status = http:STATUS_NOT_FOUND);
+    }
+    if status == documents:VERIFIED {
+        return error DocumentsChangeError(documents:VERIFIED_MESSAGE, status = http:STATUS_CONFLICT);
+    }
+    return locked;
+}
+
+# The response to a candidate's change that failed.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + failure - Why it failed
+# + return - 409 when another change holds the documents; the status a `DocumentsChangeError` carries,
+# with its message; otherwise 500
+isolated function refusedDocumentsChange(int candidateVacancyId, error failure)
+        returns http:BadRequest|http:NotFound|http:Conflict|http:InternalServerError {
+    if failure is database:DocumentsBusyError {
+        return <http:Conflict>{body: {message: documents:BUSY_MESSAGE}};
+    }
+    if failure is DocumentsChangeError {
+        string message = failure.message();
+        match failure.detail().status {
+            http:STATUS_BAD_REQUEST => {
+                return <http:BadRequest>{body: {message}};
+            }
+            http:STATUS_NOT_FOUND => {
+                return <http:NotFound>{body: {message}};
+            }
+        }
+        return <http:Conflict>{body: {message}};
+    }
+    string customError = "Error changing the documents";
+    log:printError(customError, failure, candidateVacancyId = candidateVacancyId);
+    return <http:InternalServerError>{body: {message: customError}};
+}

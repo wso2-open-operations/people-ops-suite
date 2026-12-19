@@ -16,6 +16,7 @@
 
 import people.ats;
 import people.database;
+import people.documents;
 import people.onboarding;
 import people.promotion;
 import people.storage;
@@ -325,4 +326,29 @@ type OnboardingEmailSent record {|
     *http:Ok;
     # The email as sent
     onboarding:OnboardingEmailView body;
+|};
+
+# A file a candidate uploaded: the multipart part named `file`.
+type UploadedFile record {|
+    # The file's name, from its Content-Disposition
+    string name;
+    # The file's bytes
+    byte[] content;
+|};
+
+# A candidate's change to their documents refused for a reason they are told: the error's message,
+# answered with its status.
+type DocumentsChangeError distinct error<DocumentsRefusal>;
+
+# The status a refused change to a candidate's documents answers with.
+type DocumentsRefusal record {|
+    # 400, 404 or 409
+    http:STATUS_BAD_REQUEST|http:STATUS_NOT_FOUND|http:STATUS_CONFLICT status;
+|};
+
+# The response to a candidate's POST: their documents, with 200 rather than POST's usual 201.
+type CandidateDocumentsOk record {|
+    *http:Ok;
+    # The candidate's documents after the change
+    documents:CandidateDocuments body;
 |};

@@ -13,6 +13,7 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+import people.documents;
 
 const ERROR_USER_INFORMATION_HEADER_NOT_FOUND = "User information header not found";
 const ERROR_PERSONAL_INFO_UPDATE_FAILED = "Failed to update personal information";
@@ -20,6 +21,9 @@ const ERROR_EMPLOYEE_INFO_UPDATE_FAILED = "Failed to update employee job informa
 const ERROR_EMPLOYEE_CREATION_FAILED = "Error occurred while creating a new employee";
 const WARNING_GROUP_ASSIGNMENT_FAILED = "Employee created successfully, but some group assignments failed";
 const MAX_BULK_ROWS = 100;
+const CAREERS_APP_ONLY = "Only the Careers app can work on a candidate's documents";
+# The largest request body the service reads: a candidate's largest file, with room for the multipart framing.
+const int MAX_REQUEST_BYTES = documents:MAX_FILE_BYTES + 65536;
 
 // Bulk user information CSV field names
 const CSV_FIELD_FIRST_NAME = "firstName";
