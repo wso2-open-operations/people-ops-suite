@@ -34,3 +34,21 @@ public isolated function checkPermissions(string[] requiredRoles, string[] userR
     final string[] & readonly userRolesReadOnly = userRoles.cloneReadOnly();
     return requiredRoles.every(role => userRolesReadOnly.indexOf(role) !is ());
 }
+
+# Whether the request path is under careers/, the only paths the Careers app may call.
+#
+# + path - Request path segments
+# + return - True for a careers path
+public isolated function isCareersPath(string[] path) returns boolean {
+    return path.length() > 0 && path[0] == CAREERS_PATH_ROOT;
+}
+
+# Whether a client-credentials token's client ID is the Careers app's. An unset (blank)
+# configured client ID matches no one, including a token with a blank client ID.
+#
+# + clientId - Client ID in the token
+# + configuredClientId - Client ID of the Careers app, from configuration
+# + return - True when the token is the Careers app's
+public isolated function isCareersClient(string clientId, string configuredClientId) returns boolean {
+    return configuredClientId.trim() != "" && clientId == configuredClientId;
+}

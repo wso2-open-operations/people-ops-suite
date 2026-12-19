@@ -1,5 +1,8 @@
 isMaintenanceMode = false
 
+[people.authorization]
+careersAppClientId = ""
+
 [people.authorization.authorizedRoles]
 EMPLOYEE_ROLE = ""
 ADMIN_ROLE = ""

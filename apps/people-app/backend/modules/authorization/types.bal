@@ -22,6 +22,13 @@ public type CustomJwtPayload record {
     string[] groups;
 };
 
+# Payload of a client-credentials token, which names an application and no user.
+public type ClientCredentialJwtPayload record {|
+    # Client ID of the calling application
+    string client_id;
+    json...;
+|};
+
 # Application specific role mapping.
 public type AppRoles record {|
     # Role for the employee
