@@ -15,12 +15,12 @@
 // under the License.
 import { MapPin, Phone, Video } from "@wso2/oxygen-ui-icons-react";
 
-import type { Application, ApplicationInterview } from "@/types/types";
+import type { Application, ApplicationInterview, DocumentsStep } from "@/types/types";
 import { BRAND_ORANGE, ON_ORANGE } from "@config/brand";
 import { ApplicationStatus } from "@config/constant";
 
 // The stages shown in the tracker.
-export const STAGES = ["Applied", "Screening", "Interview", "Selected", "Offer"];
+export const STAGES = ["Applied", "Screening", "Interview", "Selected", "Offer", "Documents"];
 
 const STAGE_INDEX: Partial<Record<ApplicationStatus, number>> = {
   [ApplicationStatus.Applied]: 0,
@@ -64,11 +64,24 @@ export const formatDate = (value: string) =>
 export const formatDateTime = (value: string) =>
   parseDate(value)?.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "long" }) ?? "-";
 
-// The tracker's active step, and the step to mark as an error for a rejected application.
-export function trackerOf(application: Application): {
+// The Documents step, which an accepted offer moves on to.
+const DOCUMENTS_STEP = STAGES.indexOf("Documents");
+
+// The tracker's active step, and the step to mark as an error for a rejected application. An accepted offer is on the
+// Documents step, and every step is ticked once HR has verified the documents.
+export function trackerOf(
+  application: Application,
+  documents?: DocumentsStep | null,
+): {
   activeStep: number;
   errorStep: number | null;
 } {
+  if (application.status === ApplicationStatus.OfferAccepted) {
+    return {
+      activeStep: documents === "VERIFIED" ? STAGES.length : DOCUMENTS_STEP,
+      errorStep: null,
+    };
+  }
   // An offer that ran out is marked as an error on the Offer step, as a rejection is on the step it stopped at.
   if (application.status === ApplicationStatus.OfferExpired) {
     const offerStep = STAGE_INDEX[ApplicationStatus.OfferExpired] ?? 0;

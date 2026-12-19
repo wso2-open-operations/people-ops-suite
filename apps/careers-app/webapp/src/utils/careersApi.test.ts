@@ -17,7 +17,15 @@ import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APIService } from "@utils/apiService";
-import { fetchOfferLetter, respondToOffer } from "@utils/careersApi";
+import {
+  completeDocuments,
+  deleteDocument,
+  fetchOfferLetter,
+  fetchOnboardingDocuments,
+  respondToOffer,
+  savePersonalDetails,
+  uploadDocument,
+} from "@utils/careersApi";
 
 // The calls read the app's config when they load, which needs a browser window.
 vi.mock("@config/config", () => ({
@@ -25,7 +33,6 @@ vi.mock("@config/config", () => ({
     serviceUrls: {
       candidates: "/candidates",
       applications: "/applications",
-      documents: "/documents",
     },
   },
 }));
@@ -116,5 +123,62 @@ describe("an offer letter", () => {
   it("is null when the application has none", async () => {
     respondWith(404);
     await expect(fetchOfferLetter("a1")).resolves.toBeNull();
+  });
+});
+
+describe("the onboarding documents", () => {
+  const docs = { status: "IN_PROGRESS", personalDetails: null, files: [] };
+  beforeEach(() => {
+    respondWith(200, docs);
+  });
+
+  it("loads them from the documents address", async () => {
+    await expect(fetchOnboardingDocuments("a1")).resolves.toEqual(docs);
+    expect(sent()).toMatchObject({ method: "get", url: "/applications/a1/documents" });
+  });
+
+  it("saves the personal details as a JSON body", async () => {
+    const details = { title: "Ms", emergencyContacts: [] } as never;
+    await savePersonalDetails("a1", details);
+    expect(sent()).toMatchObject({
+      method: "put",
+      url: "/applications/a1/documents/personal-details",
+      body: details,
+    });
+  });
+
+  it("uploads a file as form data under file, with no replace flag for a new one", async () => {
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false);
+    const [config] = adapter.mock.calls[0];
+    expect(config.method).toBe("post");
+    expect(config.url).toBe("/applications/a1/documents/files");
+    expect(config.params).toBeUndefined();
+    expect(config.timeout).toBe(120_000);
+    expect((config.data as FormData).get("file")).toBeInstanceOf(File);
+  });
+
+  it("asks to replace a file that exists", async () => {
+    await uploadDocument("a1", new File(["x"], "id.pdf"), true);
+    expect(adapter.mock.calls[0][0].params).toEqual({ replace: true });
+  });
+
+  it("deletes a file by its name as one encoded path segment", async () => {
+    await deleteDocument("a1", "my id/scan.pdf");
+    expect(sent()).toMatchObject({
+      method: "delete",
+      url: "/applications/a1/documents/files/my%20id%2Fscan.pdf",
+    });
+  });
+
+  it("marks them complete", async () => {
+    await completeDocuments("a1");
+    expect(sent()).toMatchObject({ method: "post", url: "/applications/a1/documents/complete" });
+  });
+
+  it("keeps the backend's message when it answers 409", async () => {
+    respondWith(409, { message: "These documents have been verified" });
+    await expect(completeDocuments("a1")).rejects.toMatchObject({
+      response: { status: 409, data: { message: "These documents have been verified" } },
+    });
   });
 });

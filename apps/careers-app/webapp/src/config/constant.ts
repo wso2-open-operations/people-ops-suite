@@ -18,8 +18,10 @@ export const SnackMessage = {
   success: {
     profileUpdated: "Profile updated successfully!",
     offerDeclined: "You declined the offer.",
-    documentsSent: "Your documents were submitted.",
-    documentsUpdated: "Your changes were saved.",
+    detailsSaved: "Your details were saved.",
+    fileUploaded: "The file was uploaded.",
+    fileDeleted: "The file was deleted.",
+    documentsCompleted: "Your documents were marked as complete.",
   },
   error: {
     fetchApplications: "Unable to retrieve your applications.",
@@ -29,13 +31,6 @@ export const SnackMessage = {
     offerConflict: "This offer was already answered or has expired.",
     offerExpired: "This offer has expired. Please contact the recruitment team if you still want to join.",
     offerNotFound: "This offer is no longer available. Please contact the recruitment team.",
-    fetchDocumentRequirements: "Unable to load the list of documents. Please try again.",
-    submitDocuments: "Unable to submit your documents. Please try again.",
-    sessionEndedOnSubmit: "Your session has ended. Please sign in again to submit your documents.",
-    documentsAlreadySent: "Your documents were already submitted for this application.",
-    documentsNotAllowed: "Documents can't be submitted for this application.",
-    documentsTooLarge: "The files are too large to send.",
-    documentsTooManyAttempts: "Too many attempts. Please try again later.",
   },
   warning: {},
 };
@@ -45,10 +40,6 @@ export const OFFER_CONFLICT_ERROR = "OfferConflictError";
 export const OFFER_EXPIRED_ERROR = "OfferExpiredError";
 export const OFFER_NOT_FOUND_ERROR = "OfferNotFoundError";
 export const OFFER_INVALID_ERROR = "OfferInvalidError";
-
-// The first phase stops once a candidate has accepted or declined an offer, so the onboarding documents step is hidden.
-// Turn it on, together with the backend setting documentsEnabled, when that step opens.
-export const DOCUMENTS_SUBMISSION_ENABLED = false;
 
 export enum ApplicationStatus {
   Applied = "Applied",

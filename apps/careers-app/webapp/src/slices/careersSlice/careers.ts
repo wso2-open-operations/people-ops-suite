@@ -19,9 +19,9 @@ import {
   Application,
   ApplicationInterview,
   CandidateProfile,
-  DocumentsStatus,
   EditableProfileFields,
   OfferAnswer,
+  OnboardingDocuments,
   State,
 } from "@/types/types";
 import { SESSION_EXPIRED_ERROR } from "@utils/apiService";
@@ -33,7 +33,7 @@ import {
 } from "@utils/careersApi";
 
 // The fields of ApplicationExtras that are loaded from the backend.
-export type ExtrasField = "interviews" | "documentsStatus";
+export type ExtrasField = "interviews" | "documents";
 
 // When a field was loaded, and the application's status and last change at that time.
 export interface LoadedMark {
@@ -45,7 +45,7 @@ export interface LoadedMark {
 export interface ApplicationExtras {
   interviews?: ApplicationInterview[];
   // Undefined while loading, null when the check failed.
-  documentsStatus?: DocumentsStatus | null;
+  documents?: OnboardingDocuments | null;
   // Set when a load succeeded; a failed or cleared field has no mark and is loaded again.
   loaded?: Partial<Record<ExtrasField, LoadedMark>>;
 }

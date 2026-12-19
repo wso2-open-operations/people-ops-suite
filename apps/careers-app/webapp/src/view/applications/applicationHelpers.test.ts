@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Application, ApplicationInterview } from "@/types/types";
 import { ApplicationStatus } from "@config/constant";
 import {
+  STAGES,
   defaultTabOf,
   formatDate,
   formatDateTime,
@@ -135,6 +136,34 @@ describe("trackerOf", () => {
       activeStep: 2,
       errorStep: null,
     });
+  });
+});
+
+describe("trackerOf with documents", () => {
+  const accepted = application({ status: ApplicationStatus.OfferAccepted });
+
+  it("puts an accepted offer on the Documents step", () => {
+    expect(trackerOf(accepted)).toEqual({ activeStep: 5, errorStep: null });
+    expect(trackerOf(accepted, "READY")).toEqual({ activeStep: 5, errorStep: null });
+    expect(trackerOf(accepted, null)).toEqual({ activeStep: 5, errorStep: null });
+  });
+
+  it("ticks every step once the documents are verified", () => {
+    expect(trackerOf(accepted, "VERIFIED")).toEqual({ activeStep: 6, errorStep: null });
+  });
+
+  it("leaves a declined offer where it was", () => {
+    expect(trackerOf(application({ status: ApplicationStatus.OfferDeclined }), "VERIFIED")).toEqual(
+      {
+        activeStep: 4,
+        errorStep: null,
+      },
+    );
+  });
+
+  it("ends the stages with Documents", () => {
+    expect(STAGES.at(-1)).toBe("Documents");
+    expect(STAGES).toHaveLength(6);
   });
 });
 
