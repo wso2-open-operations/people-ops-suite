@@ -1,0 +1,109 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+import ballerina/test;
+
+isolated function complete() returns PersonalDetails => {
+    title: "Ms",
+    firstName: "Jane",
+    lastName: "Perera",
+    fullName: "Jane Perera",
+    nicOrPassport: "N1234567",
+    dob: "1995-04-30",
+    gender: "Female",
+    nationality: "Sri Lankan"
+};
+
+isolated function contact(string mobile = "0771234567") returns EmergencyContact =>
+    {name: "John Perera", relationship: "Father", mobile};
+
+@test:Config {}
+isolated function testNothingOpensBeforeTheEmailIsSent() {
+    test:assertEquals(statusOf((), ()), NOT_OPEN);
+    test:assertEquals(statusOf("DRAFT", ()), NOT_OPEN);
+    test:assertEquals(statusOf("SENT", ()), NOT_STARTED);
+    test:assertEquals(statusOf("SENT", "READY"), READY);
+    test:assertEquals(statusOf("SENT", "IN_PROGRESS"), IN_PROGRESS);
+    test:assertEquals(statusOf("SENT", "VERIFIED"), VERIFIED);
+}
+
+@test:Config {}
+isolated function testEmailsMatchIgnoringCaseAndSpaces() {
+    test:assertTrue(emailMatches(" Jane@Example.com", "jane@example.com "));
+    test:assertFalse(emailMatches("", ""));
+    test:assertFalse(emailMatches("jane@example.com", "john@example.com"));
+}
+
+@test:Config {}
+isolated function testHtmlNamedPdfIsRefused() {
+    test:assertEquals(fileTypeOf("<html>".toBytes(), "nic.pdf"), ());
+    test:assertEquals(fileTypeOf("%PDF-1.7".toBytes(), "nic.pdf"), "application/pdf");
+    test:assertEquals(fileTypeOf([0x50, 0x4B, 0x03, 0x04], "form.docx"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    test:assertEquals(fileTypeOf([0x50, 0x4B, 0x03, 0x04], "sheet.xlsx"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    test:assertEquals(fileTypeOf([0x50, 0x4B, 0x03, 0x04], "archive.zip"), ());
+    test:assertEquals(fileTypeOf([0xFF, 0xD8, 0xFF, 0xE0], "photo.JPEG"), "image/jpeg");
+    test:assertEquals(fileTypeOf([0xFF, 0xD8, 0xFF, 0xE0], "photo.jpg"), "image/jpeg");
+    test:assertEquals(fileTypeOf([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "scan.png"), "image/png");
+}
+
+@test:Config {}
+isolated function testTheExtensionMustMatchTheBytes() {
+    test:assertEquals(fileTypeOf("%PDF-1.7".toBytes(), "nic.png"), ());
+    test:assertEquals(fileTypeOf("%PDF-1.7".toBytes(), "NIC.PDF"), "application/pdf");
+    test:assertEquals(fileTypeOf("%PDF-1.7".toBytes(), "nic"), ());
+    test:assertEquals(fileTypeOf([0x50, 0x4B, 0x03, 0x04], "form.pdf"), ());
+    test:assertEquals(fileTypeOf([], "empty.pdf"), ());
+}
+
+@test:Config {}
+isolated function testCompleteNeedsTheRequiredFieldsAndAFile() {
+    test:assertEquals(missingForComplete((), 1), "Fill in your personal details before marking it complete");
+    test:assertEquals(missingForComplete(complete(), 0), "Upload at least one file before marking it complete");
+    PersonalDetails noNationality = complete();
+    noNationality.nationality = "";
+    test:assertEquals(missingForComplete(noNationality, 1), "Fill in Nationality before marking it complete");
+    PersonalDetails noTitleOrDob = complete();
+    noTitleOrDob.title = "";
+    noTitleOrDob.dob = " ";
+    test:assertEquals(missingForComplete(noTitleOrDob, 1), "Fill in Title, Date of birth before marking it complete");
+    test:assertEquals(missingForComplete(complete(), 1), ());
+}
+
+@test:Config {}
+isolated function testSavedDetailsAreCheckedLikeTheWizard() {
+    test:assertEquals(savedDetailsProblem({}), ());
+    test:assertEquals(savedDetailsProblem(complete()), ());
+    test:assertTrue(savedDetailsProblem({gender: "Other"}) is string);
+    test:assertTrue(savedDetailsProblem({title: "Sir"}) is string);
+    test:assertTrue(savedDetailsProblem({nicOrPassport: "12"}) is string);
+    test:assertTrue(savedDetailsProblem({dob: "30/04/1995"}) is string);
+    test:assertTrue(savedDetailsProblem({dob: "1995-02-30"}) is string);
+    test:assertTrue(savedDetailsProblem({personalEmail: "not-an-email"}) is string);
+    test:assertTrue(savedDetailsProblem({personalPhone: "abc"}) is string);
+    test:assertTrue(savedDetailsProblem({postalCode: "123456789012345678901"}) is string);
+    test:assertTrue(savedDetailsProblem({emergencyContacts: [contact("1"), contact("2"), contact("3"), contact("4"), contact("5")]}) is string);
+    test:assertTrue(savedDetailsProblem({emergencyContacts: [contact(), contact()]}) is string);
+    test:assertTrue(savedDetailsProblem({emergencyContacts: [{name: "", relationship: "Father", mobile: "0771234567"}]}) is string);
+    test:assertEquals(savedDetailsProblem({emergencyContacts: [contact("1"), contact("2")]}), ());
+}
+
+@test:Config {}
+isolated function testUploadTimeIsInUtc() {
+    test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 GMT"), "2026-12-20 10:00:00");
+    test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 +0530"), "2026-12-20 04:30:00");
+    test:assertTrue(uploadedOn("yesterday") is error);
+}
