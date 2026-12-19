@@ -28,11 +28,11 @@ const LISTING = string `<?xml version="1.0" encoding="utf-8"?>
     </Blob>
     <Blob>
       <Name>LK/Permanent/New Joinee Information.xlsx</Name>
-      <Properties><Content-Length>10240</Content-Length><Content-Type>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet</Content-Type></Properties>
+      <Properties><Last-Modified>Sat, 20 Dec 2026 10:00:00 GMT</Last-Modified><Content-Length>10240</Content-Length><Content-Type>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet</Content-Type></Properties>
     </Blob>
     <Blob>
       <Name>LK/Permanent/HR profiles template.docx</Name>
-      <Properties><Content-Length>20480</Content-Length><Content-Type></Content-Type></Properties>
+      <Properties><Last-Modified>Sat, 20 Dec 2026 10:00:00 GMT</Last-Modified><Content-Length>20480</Content-Length><Content-Type></Content-Type></Properties>
     </Blob>
     <BlobPrefix><Name>LK/Permanent/old/</Name></BlobPrefix>
   </Blobs>
@@ -61,13 +61,15 @@ isolated function testListingKeepsTheFilesAndSkipsTheFolderAndSubfolders() retur
             path: "LK/Permanent/HR profiles template.docx",
             name: "HR profiles template.docx",
             size: 20480,
-            contentType: "application/octet-stream"
+            contentType: "application/octet-stream",
+            lastModified: "Sat, 20 Dec 2026 10:00:00 GMT"
         },
         {
             path: "LK/Permanent/New Joinee Information.xlsx",
             name: "New Joinee Information.xlsx",
             size: 10240,
-            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            lastModified: "Sat, 20 Dec 2026 10:00:00 GMT"
         }
     ]);
 }
@@ -126,4 +128,45 @@ isolated function testUnconfiguredStorageSaysSo() {
     if files is error {
         test:assertEquals(files.message(), "Onboarding storage is not configured");
     }
+}
+
+isolated function longName(int length) returns string {
+    string name = "";
+    foreach int _ in 0 ..< length {
+        name += "a";
+    }
+    return name;
+}
+
+@test:Config {}
+isolated function testDocumentPathEncodesEachName() returns error? {
+    test:assertEquals(check documentPath("c", 7, "Jane Doe - NIC #2 100%.pdf", "sv=x"),
+            "/c/onboarding/7/Jane%20Doe%20-%20NIC%20%232%20100%25.pdf?sv=x");
+}
+
+@test:Config {}
+isolated function testDocumentNamesStayInTheirFolder() {
+    foreach string bad in ["", ".", "..", "a/b.pdf", "a\\b.pdf", "line\nbreak.pdf", longName(201)] {
+        test:assertTrue(documentNameProblem(bad) is string, bad);
+    }
+    test:assertEquals(documentNameProblem("Jane Doe \u{2013} NIC.pdf"), ());
+    test:assertEquals(documentNameProblem(longName(200)), ());
+}
+
+@test:Config {}
+isolated function testListedFilesKeepTheirUploadTime() returns error? {
+    StoredFile[] files = check filesIn(check parseListing(LISTING), "LK/Permanent/");
+    test:assertEquals(files[0].lastModified, "Sat, 20 Dec 2026 10:00:00 GMT");
+}
+
+@test:Config {}
+isolated function testUnconfiguredDocumentsStorageSaysSo() {
+    StoredFile[]|error files = listDocuments(7);
+    test:assertTrue(files is error);
+    if files is error {
+        test:assertEquals(files.message(), "Documents storage is not configured");
+    }
+    test:assertTrue(readDocument(7, "a.pdf") is error);
+    test:assertTrue(writeDocument(7, "a.pdf", [1], "application/pdf") is error);
+    test:assertTrue(deleteDocument(7, "a.pdf") is error);
 }

@@ -20,7 +20,8 @@ public type OnboardingStorageConfig record {|
     string baseUrl;
     # Container holding the files, e.g. onboarding-templates
     string container;
-    # SAS token for that container, with read and list permission only
+    # SAS token for that container. The onboarding files need read and list permission only; the
+    # candidates' documents also need write and delete
     string sasToken;
 |};
 
@@ -34,4 +35,7 @@ public type StoredFile record {|
     int size;
     # Content type Azure keeps for the file, or application/octet-stream when it has none
     string contentType;
+    # When it was last changed, as Azure's Last-Modified text (e.g. "Sat, 20 Dec 2026 10:00:00 GMT"),
+    # or "" when the listing has none
+    string lastModified;
 |};

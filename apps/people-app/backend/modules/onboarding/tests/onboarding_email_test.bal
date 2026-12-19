@@ -52,8 +52,8 @@ isolated function template(string subject = SUBJECT, string body = BODY, string?
 };
 
 final storage:StoredFile[] & readonly FILES = [
-    {path: "LK/Permanent/HR profiles template.docx", name: "HR profiles template.docx", size: 979, contentType: "application/octet-stream"},
-    {path: "LK/Permanent/New Joinee Information.xlsx", name: "New Joinee Information.xlsx", size: 1637, contentType: "application/octet-stream"}
+    {path: "LK/Permanent/HR profiles template.docx", name: "HR profiles template.docx", size: 979, contentType: "application/octet-stream", lastModified: ""},
+    {path: "LK/Permanent/New Joinee Information.xlsx", name: "New Joinee Information.xlsx", size: 1637, contentType: "application/octet-stream", lastModified: ""}
 ];
 
 @test:Config {}

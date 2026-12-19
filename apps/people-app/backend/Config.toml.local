@@ -65,6 +65,14 @@ baseUrl = ""
 container = ""
 sasToken = ""
 
+# The Careers app's blob container, where candidates' onboarding documents are kept under
+# onboarding/<candidateVacancyId>/. The SAS token needs read, write, list and delete permission.
+# Left empty, the People App still starts and only the document storage calls fail.
+[people.storage.documentsStorageConfig]
+baseUrl = ""
+container = ""
+sasToken = ""
+
 # The address onboarding emails are sent from. Left empty, the People App still starts and only
 # sending an onboarding email fails.
 [people.onboarding]
