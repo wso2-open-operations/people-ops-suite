@@ -1522,15 +1522,24 @@ isolated function sentButNotRecorded(int candidateVacancyId, error err) returns 
     };
 }
 
-# New joiners with where each one's onboarding email stands.
+# New joiners with where each one's onboarding email and documents stand.
 #
 # + newJoiners - New joiners from the ATS
 # + statuses - Saved onboarding email statuses by ATS application ID
-# + return - The new joiners in the same order, each with their status, or () when nothing is saved
-isolated function withOnboardingEmailStatus(ats:NewJoiner[] newJoiners, map<string> statuses)
-        returns NewJoinerListItem[] =>
+# + documentsStatuses - Saved documents statuses by ATS application ID
+# + return - The new joiners in the same order, each with their email status (() when nothing is saved)
+# and documents status (() until the email is sent)
+isolated function withOnboardingEmailStatus(ats:NewJoiner[] newJoiners, map<string> statuses,
+        map<string> documentsStatuses) returns NewJoinerListItem[] =>
     from ats:NewJoiner joiner in newJoiners
-    select {...joiner, onboardingEmailStatus: statuses[joiner.candidateVacancyId.toString()]};
+    let string key = joiner.candidateVacancyId.toString()
+    let string? emailStatus = statuses[key]
+    let string documentsStatus = documents:statusOf(emailStatus, documentsStatuses[key])
+    select {
+        ...joiner,
+        onboardingEmailStatus: emailStatus,
+        documentsStatus: documentsStatus == documents:NOT_OPEN ? () : documentsStatus
+    };
 
 # The file in a candidate's upload: the multipart part named `file`, with the name its
 # Content-Disposition gives.
@@ -1694,4 +1703,112 @@ isolated function refusedDocumentsChange(int candidateVacancyId, error failure)
     string customError = "Error changing the documents";
     log:printError(customError, failure, candidateVacancyId = candidateVacancyId);
     return <http:InternalServerError>{body: {message: customError}};
+}
+
+# A new joiner's documents as HR sees them: what the candidate sees, who verified them and the recruiter.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The documents; 404 when the application isn't a new joiner; or 500
+isolated function newJoinerDocumentsOrError(int candidateVacancyId)
+        returns documents:NewJoinerDocuments|http:NotFound|http:InternalServerError {
+    [ats:NewJoiner, database:OnboardingEmailTemplate?]|http:NotFound|http:InternalServerError found =
+        newJoinerAndTemplate(candidateVacancyId);
+    if found !is [ats:NewJoiner, database:OnboardingEmailTemplate?] {
+        return found;
+    }
+    documents:CandidateDocuments|error candidate = candidateDocuments(candidateVacancyId);
+    database:RecruitDocuments|error? saved = database:getRecruitDocuments(candidateVacancyId);
+    if candidate is error {
+        string customError = "Error getting the documents";
+        log:printError(customError, candidate, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if saved is error {
+        string customError = "Error getting the documents";
+        log:printError(customError, saved, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    return {
+        ...candidate,
+        verifiedBy: saved?.verifiedBy,
+        verifiedOn: saved?.verifiedOn,
+        recruiter: found[1]?.recruiter
+    };
+}
+
+# The response to HR's verify or undo: their documents, or what refused the change.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + failure - Why the change failed
+# + return - 409 when another change holds the documents or the change doesn't apply; 404 when the
+# application has no documents row; otherwise 500
+isolated function refusedVerification(int candidateVacancyId, error failure)
+        returns http:NotFound|http:Conflict|http:InternalServerError {
+    if failure is database:DocumentsBusyError {
+        return <http:Conflict>{body: {message: documents:BUSY_MESSAGE}};
+    }
+    if failure is DocumentsChangeError {
+        string message = failure.message();
+        if failure.detail().status == http:STATUS_NOT_FOUND {
+            return <http:NotFound>{body: {message}};
+        }
+        return <http:Conflict>{body: {message}};
+    }
+    string customError = "Error changing the documents";
+    log:printError(customError, failure, candidateVacancyId = candidateVacancyId);
+    return <http:InternalServerError>{body: {message: customError}};
+}
+
+# Lock a new joiner's documents for HR's verify or undo, until the transaction ends.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved; a `DocumentsChangeError` (404) when there is no row; `database:DocumentsBusyError`
+# when another change holds the row; or an error
+transactional isolated function lockForVerification(int candidateVacancyId) returns database:RecruitDocuments|error {
+    database:RecruitDocuments|error saved = database:lockRecruitDocuments(candidateVacancyId);
+    if saved is sql:NoRowsError {
+        return error DocumentsChangeError(documents:NOT_OPEN_MESSAGE, status = http:STATUS_NOT_FOUND);
+    }
+    return saved;
+}
+
+# A file name as an RFC 5987 value (UTF-8, percent-encoded), safe as one header token.
+#
+# + name - The file's name
+# + return - The encoded name
+isolated function headerEncodedName(string name) returns string {
+    string hexDigits = "0123456789ABCDEF";
+    string plainSymbols = "!#$&+-.^_`|~";
+    string encoded = "";
+    foreach int byteValue in name.toBytes() {
+        boolean plain = (byteValue >= 0x30 && byteValue <= 0x39) || (byteValue >= 0x41 && byteValue <= 0x5A)
+            || (byteValue >= 0x61 && byteValue <= 0x7A)
+            || (byteValue < 0x80 && plainSymbols.includes(asciiChar(byteValue)));
+        encoded += plain ? asciiChar(byteValue) : "%" + hexDigits.substring(byteValue / 16, byteValue / 16 + 1)
+            + hexDigits.substring(byteValue % 16, byteValue % 16 + 1);
+    }
+    return encoded;
+}
+
+# The ASCII character with this code.
+#
+# + code - 0 to 127
+# + return - The character
+isolated function asciiChar(int code) returns string {
+    string:Char|error symbol = string:fromCodePointInt(code);
+    return symbol is error ? "" : symbol;
+}
+
+# `newJoinerDocumentsOrError` for a change just made, wrapped in 200.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The documents after the change, or 404 or 500
+isolated function changedNewJoinerDocuments(int candidateVacancyId)
+        returns NewJoinerDocumentsOk|http:NotFound|http:InternalServerError {
+    documents:NewJoinerDocuments|http:NotFound|http:InternalServerError found =
+        newJoinerDocumentsOrError(candidateVacancyId);
+    if found is documents:NewJoinerDocuments {
+        return <NewJoinerDocumentsOk>{body: found};
+    }
+    return found;
 }

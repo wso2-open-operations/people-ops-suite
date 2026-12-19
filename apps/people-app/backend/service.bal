@@ -1173,8 +1173,8 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
     # a caller who isn't an admin
     # + startFrom - Earliest start date to include, yyyy-MM-dd; leave out for no lower limit
     # + startTo - Latest start date to include, yyyy-MM-dd; leave out for no upper limit
-    # + return - The new joiners, soonest start first, each with where their onboarding email stands,
-    # or 400 when a date can't be used
+    # + return - The new joiners, soonest start first, each with where their onboarding email and
+    # documents stand, or 400 when a date can't be used
     resource function get new\-joiners(http:RequestContext ctx, string? startFrom = (), string? startTo = (),
             boolean mine = false) returns NewJoinerListItem[]|http:BadRequest|http:Forbidden|http:InternalServerError {
 
@@ -1215,7 +1215,14 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             log:printError(customError, statuses);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        return withOnboardingEmailStatus(newJoiners, statuses);
+        map<string>|error documentsStatuses = database:getDocumentsStatuses(
+                from ats:NewJoiner joiner in newJoiners select joiner.candidateVacancyId);
+        if documentsStatuses is error {
+            string customError = "Error getting new joiners";
+            log:printError(customError, documentsStatuses);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return withOnboardingEmailStatus(newJoiners, statuses, documentsStatuses);
     }
 
     # A new joiner's onboarding email: what was sent once it is sent, otherwise HR's draft, otherwise
@@ -1626,6 +1633,150 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return <CandidateDocumentsOk>{body: changed};
         }
         return changed;
+    }
+
+    # A new joiner's documents for People Ops: where the step stands, the saved details, the uploaded
+    # files, who verified them and the joiner's recruiter. Before the onboarding email is sent, only the
+    # status.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # or 404 when the application isn't a new joiner
+    resource function get new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx)
+        returns documents:NewJoinerDocuments|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+        return newJoinerDocumentsOrError(candidateVacancyId);
+    }
+
+    # One of a new joiner's uploaded files, for People Ops to open. PDFs and images show in the browser;
+    # other files download.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because
+    # a single path parameter is decoded twice
+    # + return - The file; 403 when the caller is neither an admin nor the joiner's recruiter; or 404 when
+    # the application isn't a new joiner, the name can't be a file's or there is no such file
+    resource function get new\-joiners/[int candidateVacancyId]/documents/files/[string... path](
+            http:RequestContext ctx)
+        returns http:Response|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        storage:StoredFile[]|error stored = storage:listDocuments(candidateVacancyId);
+        if stored is error {
+            string customError = "Error getting the file";
+            log:printError(customError, stored, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        // Only a file the list shows is read, so a missing file is a 404 and not a storage error.
+        if stored.filter(file => file.name == name).length() == 0 {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        byte[]|error content = storage:readDocument(candidateVacancyId, name);
+        if content is error {
+            string customError = "Error getting the file";
+            log:printError(customError, content, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string? contentType = documents:fileTypeOf(content, name);
+        boolean inline = contentType == "application/pdf" || contentType == "image/jpeg" || contentType == "image/png";
+        http:Response response = new;
+        response.setBinaryPayload(content, contentType ?: "application/octet-stream");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Content-Disposition",
+                string `${inline ? "inline" : "attachment"}; filename*=UTF-8''${headerEncodedName(name)}`);
+        return response;
+    }
+
+    # Verifies a new joiner's documents, once they are marked complete.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # 404 when the application isn't a new joiner or the step isn't open; or 409 when the documents aren't
+    # marked complete or are being changed
+    resource function post new\-joiners/[int candidateVacancyId]/documents/verification(http:RequestContext ctx)
+        returns NewJoinerDocumentsOk|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockForVerification(candidateVacancyId);
+            if documents:statusOf(locked.onboardingEmailStatus, locked.status) != documents:READY {
+                fail error DocumentsChangeError("Only documents marked complete can be verified",
+                        status = http:STATUS_CONFLICT);
+            }
+            check database:markDocumentsVerified(candidateVacancyId, userInfo.email);
+            check commit;
+        } on fail error failure {
+            return refusedVerification(candidateVacancyId, failure);
+        }
+        log:printInfo("New joiner's documents verified", verifiedBy = userInfo.email,
+                candidateVacancyId = candidateVacancyId);
+        return changedNewJoinerDocuments(candidateVacancyId);
+    }
+
+    # Undoes the verification of a new joiner's documents, putting them back in progress.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # 404 when the application isn't a new joiner or the step isn't open; or 409 when the documents
+    # aren't verified or are being changed
+    resource function delete new\-joiners/[int candidateVacancyId]/documents/verification(http:RequestContext ctx)
+        returns NewJoinerDocumentsOk|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockForVerification(candidateVacancyId);
+            if documents:statusOf(locked.onboardingEmailStatus, locked.status) != documents:VERIFIED {
+                fail error DocumentsChangeError("These documents aren't verified", status = http:STATUS_CONFLICT);
+            }
+            check database:undoDocumentsVerification(candidateVacancyId, userInfo.email);
+            check commit;
+        } on fail error failure {
+            return refusedVerification(candidateVacancyId, failure);
+        }
+        log:printInfo("New joiner's documents verification undone", undoneBy = userInfo.email,
+                candidateVacancyId = candidateVacancyId);
+        return changedNewJoinerDocuments(candidateVacancyId);
     }
 
     # Bulk-creates employees from an uploaded CSV file.

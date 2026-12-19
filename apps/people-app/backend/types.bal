@@ -302,6 +302,9 @@ type NewJoinerListItem record {|
     *ats:NewJoiner;
     # `DRAFT` once HR has saved it, `SENT` once sent, or () when nothing is saved
     string? onboardingEmailStatus;
+    # Where their documents step stands once the email is sent (`NOT_STARTED`, `IN_PROGRESS`, `READY`
+    # or `VERIFIED`), or () before
+    string? documentsStatus;
 |};
 
 # A new joiner's onboarding email filled in from their template, with the files it attaches.
@@ -351,4 +354,11 @@ type CandidateDocumentsOk record {|
     *http:Ok;
     # The candidate's documents after the change
     documents:CandidateDocuments body;
+|};
+
+# The response to HR's verify or undo: the new joiner's documents, with 200 rather than POST's usual 201.
+type NewJoinerDocumentsOk record {|
+    *http:Ok;
+    # The new joiner's documents after the change
+    documents:NewJoinerDocuments body;
 |};
