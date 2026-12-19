@@ -68,6 +68,7 @@ const render = (value: OnboardingDocuments | null | undefined) =>
         documents={value}
         onChange={() => undefined}
         onRetry={() => undefined}
+        onRefresh={() => undefined}
       />
     </Provider>,
   );
@@ -139,5 +140,13 @@ describe("DocumentsSection", () => {
     );
     expect(buttonDisabled(html, "Mark as complete")).toBe(true);
     expect(html).toContain("Fill in every required detail");
+  });
+
+  it("keeps the form on screen while the documents are refreshed", () => {
+    // A refresh after a 409 leaves the current documents in place; only a failed load (null) shows Try again.
+    const html = render(documents("IN_PROGRESS"));
+    expect(html).toContain("Emergency contacts");
+    expect(html).not.toContain("MuiSkeleton");
+    expect(html).not.toContain("Try again");
   });
 });

@@ -24,8 +24,9 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { Award, Info } from "@wso2/oxygen-ui-icons-react";
-import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
+
+import { useEffect, useRef } from "react";
 
 import type { Application, ApplicationInterview, OnboardingDocuments } from "@/types/types";
 import { BRAND_ORANGE, BRAND_TINT } from "@config/brand";
@@ -127,6 +128,7 @@ interface ApplicationDetailsProps {
   applicant?: { firstName: string; lastName: string };
   onDocumentsChange: (next: OnboardingDocuments) => void;
   onRetryDocuments: () => void;
+  onRefreshDocuments: () => void;
 }
 
 const ApplicationDetails = ({
@@ -138,6 +140,7 @@ const ApplicationDetails = ({
   applicant,
   onDocumentsChange,
   onRetryDocuments,
+  onRefreshDocuments,
 }: ApplicationDetailsProps) => {
   const actionNeeded = isOffer(application);
   const deadline = offerDeadlineOf(application);
@@ -289,6 +292,7 @@ const ApplicationDetails = ({
               applicant={applicant}
               onChange={onDocumentsChange}
               onRetry={onRetryDocuments}
+              onRefresh={onRefreshDocuments}
             />
           </Box>
         )}

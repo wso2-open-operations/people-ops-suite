@@ -114,10 +114,12 @@ interface BodyProps {
   applicant?: { firstName: string; lastName: string };
   onChange: (next: OnboardingDocuments) => void;
   onRetry: () => void;
+  // Loads the documents again without clearing the screen, so what was typed stays.
+  onRefresh: () => void;
 }
 
 // The form, the files and Mark as complete, for a documents step that has opened.
-const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRetry }: BodyProps) => {
+const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefresh }: BodyProps) => {
   const dispatch = useAppDispatch();
   const [draft, setDraft] = useState<PersonalDetails>(
     () =>
@@ -151,7 +153,7 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRetry 
   // Shows what the backend refused with, and loads the documents again after a conflict so the screen is true.
   const fail = (error: unknown) => {
     toast(documentsErrorMessage(error), "error");
-    if (axios.isAxiosError(error) && error.response?.status === 409) onRetry();
+    if (axios.isAxiosError(error) && error.response?.status === 409) onRefresh();
   };
 
   // Runs one request: its answer is the documents as they are afterwards.
@@ -293,7 +295,9 @@ interface DocumentsSectionProps {
   // The candidate's name, which a first form starts with.
   applicant?: { firstName: string; lastName: string };
   onChange: (next: OnboardingDocuments) => void;
+  // Loads the documents again from a blank screen; for when they could not be loaded.
   onRetry: () => void;
+  onRefresh: () => void;
 }
 
 // The Documents step of an accepted offer: the personal details, the files, and Mark as complete.
@@ -303,6 +307,7 @@ const DocumentsSection = ({
   applicant,
   onChange,
   onRetry,
+  onRefresh,
 }: DocumentsSectionProps) => (
   <Box sx={{ ...cardSx, mb: 3 }}>
     <Box sx={{ p: 3 }}>
@@ -337,6 +342,7 @@ const DocumentsSection = ({
         applicant={applicant}
         onChange={onChange}
         onRetry={onRetry}
+        onRefresh={onRefresh}
       />
     )}
   </Box>
