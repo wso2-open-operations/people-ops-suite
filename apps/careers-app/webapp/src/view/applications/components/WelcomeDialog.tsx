@@ -21,14 +21,11 @@ import { pillButtonSx } from "@utils/styles";
 
 interface WelcomeDialogProps {
   jobTitle: string;
-  // Opens the page for the onboarding documents; not given while that step is closed.
-  onSubmitDocuments?: () => void;
   onClose: () => void;
 }
 
-// Congratulates a candidate who has accepted an offer and, when the documents step is open, offers to open the page for
-// their onboarding documents.
-const WelcomeDialog = ({ jobTitle, onSubmitDocuments, onClose }: WelcomeDialogProps) => (
+// Congratulates a candidate who has accepted an offer.
+const WelcomeDialog = ({ jobTitle, onClose }: WelcomeDialogProps) => (
   <StatusDialog
     open
     onClose={onClose}
@@ -36,26 +33,14 @@ const WelcomeDialog = ({ jobTitle, onSubmitDocuments, onClose }: WelcomeDialogPr
     icon={<Check size={32} strokeWidth={3} />}
     title="Welcome to the Choreo Labs family!"
     actions={
-      onSubmitDocuments ? (
-        <>
-          <Button onClick={onClose} sx={{ fontWeight: 600 }}>
-            Later
-          </Button>
-          <Button variant="contained" onClick={onSubmitDocuments} sx={{ ...pillButtonSx, px: 3 }}>
-            Submit documents
-          </Button>
-        </>
-      ) : (
-        <Button variant="contained" onClick={onClose} sx={{ ...pillButtonSx, px: 3 }}>
-          Close
-        </Button>
-      )
+      <Button variant="contained" onClick={onClose} sx={{ ...pillButtonSx, px: 3 }}>
+        Close
+      </Button>
     }
   >
     <Typography fontSize="0.95rem" color="text.primary">
-      Congratulations on joining Choreo Labs as {jobTitle}.
-      {onSubmitDocuments && " Please submit the documents we need to complete your onboarding."} The
-      Onboarding Team will contact you with the next steps.
+      Congratulations on joining Choreo Labs as {jobTitle}. Your documents step opens when People
+      Ops email you about onboarding. The Onboarding Team will contact you with the next steps.
     </Typography>
   </StatusDialog>
 );

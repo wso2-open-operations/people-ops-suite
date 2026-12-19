@@ -27,9 +27,9 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_FILES = 30;
 export const ACCEPTED_FILES = ".pdf,.jpg,.jpeg,.png,.docx,.xlsx";
 
-const MAX_CONTACTS = 4;
-const TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof"];
-const GENDERS = ["Male", "Female", "Not Specified"];
+export const MAX_CONTACTS = 4;
+export const TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof"];
+export const GENDERS = ["Male", "Female", "Not Specified"];
 const NIC_PATTERN = /^[A-Za-z0-9\- ]{5,20}$/;
 const PHONE_PATTERN = /^[0-9+\-()\s]*[0-9][0-9+\-()\s]*$/;
 
@@ -38,7 +38,7 @@ const FILE_SIZE_MESSAGE = "Each file can be up to 10 MB";
 const FILE_COUNT_MESSAGE = "You can upload up to 30 files";
 const GENERIC_ERROR = "Something went wrong. Please try again.";
 
-type Problems = Partial<Record<keyof PersonalDetails, string>>;
+export type Problems = Partial<Record<keyof PersonalDetails, string>>;
 
 // Counts characters as the backend does, by code point.
 const lengthOf = (value: string) => Array.from(value).length;
@@ -82,27 +82,29 @@ function contactsProblem(contacts: EmergencyContact[]): string | null {
   return null;
 }
 
-// What is wrong with each field, by field name; empty when there is nothing wrong. The rules are the backend's: the
-// format of what was typed, and every required field filled in before the documents can be marked complete.
-export function personalDetailsProblems(d: PersonalDetails): Problems {
+const REQUIRED_FIELDS = (
+  d: PersonalDetails,
+): [keyof PersonalDetails, string, string, number | null][] => [
+  ["title", "Title", d.title, null],
+  ["firstName", "First name", d.firstName, 100],
+  ["lastName", "Last name", d.lastName, 100],
+  ["nicOrPassport", "NIC/Passport", d.nicOrPassport, null],
+  ["fullName", "Full name", d.fullName, 255],
+  ["dob", "Date of birth", d.dob, null],
+  ["gender", "Gender", d.gender, null],
+  ["nationality", "Nationality", d.nationality, 100],
+];
+
+// What is wrong with each field of a draft, by field name; empty when there is nothing wrong. Only what was typed is
+// checked, so a draft may leave the required fields empty; this is what a save is held to.
+export function draftDetailsProblems(d: PersonalDetails): Problems {
   const problems: Problems = {};
   const flag = (field: keyof PersonalDetails, problem: string | null) => {
     if (problem && !problems[field]) problems[field] = problem;
   };
 
-  const required: [keyof PersonalDetails, string, string, number | null][] = [
-    ["title", "Title", d.title, null],
-    ["firstName", "First name", d.firstName, 100],
-    ["lastName", "Last name", d.lastName, 100],
-    ["nicOrPassport", "NIC/Passport", d.nicOrPassport, null],
-    ["fullName", "Full name", d.fullName, 255],
-    ["dob", "Date of birth", d.dob, null],
-    ["gender", "Gender", d.gender, null],
-    ["nationality", "Nationality", d.nationality, 100],
-  ];
-  for (const [field, label, value, max] of required) {
-    if (!value.trim()) flag(field, `${label} is required`);
-    else if (max !== null) flag(field, tooLong(label, value.trim(), max));
+  for (const [field, label, value, max] of REQUIRED_FIELDS(d)) {
+    if (max !== null) flag(field, tooLong(label, value.trim(), max));
   }
 
   const title = d.title.trim();
@@ -147,6 +149,16 @@ export function personalDetailsProblems(d: PersonalDetails): Problems {
   return problems;
 }
 
+// What is wrong with each field once the documents are to be marked complete: the draft's problems, and every required
+// field that is still empty.
+export function personalDetailsProblems(d: PersonalDetails): Problems {
+  const problems = draftDetailsProblems(d);
+  for (const [field, label, value] of REQUIRED_FIELDS(d)) {
+    if (!value.trim()) problems[field] = `${label} is required`;
+  }
+  return problems;
+}
+
 const extensionOf = (name: string) => {
   const dot = name.lastIndexOf(".");
   return dot < 0 ? "" : name.slice(dot).toLowerCase();
@@ -167,6 +179,28 @@ export function uploadPlan(
 ): { file: File; replace: boolean }[] {
   const names = new Set(existing.map((f) => f.name));
   return files.map((file) => ({ file, replace: names.has(file.name) }));
+}
+
+// The uploads to make for the files picked, and why any file is left out. A name picked twice is uploaded once, from
+// its later pick. A replacement keeps the count of files as it is, so it is allowed at the cap; each new name adds one.
+export function prepareUploads(
+  picked: File[],
+  existing: DocumentFile[],
+): { plan: { file: File; replace: boolean }[]; problems: string[] } {
+  const lastOfName = new Map(picked.map((file) => [file.name, file]));
+  const plan: { file: File; replace: boolean }[] = [];
+  const problems: string[] = [];
+  let count = existing.length;
+  for (const step of uploadPlan([...lastOfName.values()], existing)) {
+    const problem = fileProblem(step.file, step.replace ? 0 : count);
+    if (problem) {
+      problems.push(`${step.file.name}: ${problem}`);
+      continue;
+    }
+    if (!step.replace) count += 1;
+    plan.push(step);
+  }
+  return { plan, problems };
 }
 
 // Whether the new joiner can still change the details and files.

@@ -13,35 +13,10 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-
 import { Box, Button, MenuItem, Stack, TextField, Typography } from "@wso2/oxygen-ui";
-import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Clock, Trash2 } from "@wso2/oxygen-ui-icons-react";
-import { useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, Trash2 } from "@wso2/oxygen-ui-icons-react";
 
-import { COUNTRY_OPTIONS, phoneFrom, phoneInputStart } from "@utils/phone";
 import { fullRowSx } from "@utils/styles";
-import type { DocumentStatus } from "@view/documents/documentFiles";
-
-// The icon and colour of each document status.
-const STATUS_LOOK = {
-  Complete: { Icon: CircleCheck, color: "#059669" },
-  Pending: { Icon: Clock, color: "#6B7280" },
-  "Action needed": { Icon: CircleAlert, color: "#EF4444" },
-} as const;
-
-// A document's status: an icon with the status beside it, a tick when it is complete. The label can be more specific
-// than the status, such as "Already uploaded" for a complete document.
-export const StatusTag = ({ status, label = status }: { status: DocumentStatus; label?: string }) => {
-  const { Icon, color } = STATUS_LOOK[status];
-  return (
-    <Stack direction="row" alignItems="center" gap={0.5} sx={{ color, flexShrink: 0 }}>
-      <Icon size={16} aria-hidden />
-      <Typography component="span" fontSize="0.8rem" fontWeight={600} color="inherit">
-        {label}
-      </Typography>
-    </Stack>
-  );
-};
 
 interface FieldProps {
   // How many of the 12 parts of a row it takes on a wide screen; half a row when not given.
@@ -71,7 +46,9 @@ export const Field = ({ span = 6, error, helper, children }: FieldProps) => (
 );
 
 // The rounded, tinted look of the inputs.
-const inputSx = { "& .MuiOutlinedInput-root": { borderRadius: "10px", bgcolor: "action.hover" } } as const;
+const inputSx = {
+  "& .MuiOutlinedInput-root": { borderRadius: "10px", bgcolor: "action.hover" },
+} as const;
 
 // The same, with the chosen value as tall as the text typed in an input, so a select is as tall as the other boxes and
 // its label sits in the middle. The Oxygen UI theme pads a select's value more and lifts its label by 7px; both are
@@ -112,14 +89,21 @@ export const TextInput = ({
   placeholder,
   multiline,
   digitsOnly,
-}: InputProps & { type?: string; placeholder?: string; multiline?: boolean; digitsOnly?: boolean }) => (
+}: InputProps & {
+  type?: string;
+  placeholder?: string;
+  multiline?: boolean;
+  digitsOnly?: boolean;
+}) => (
   <Field span={span} error={error} helper={helper}>
     <TextField
       fullWidth
       size="small"
       label={required ? `${label} *` : label}
       value={value}
-      onChange={(event) => onChange(digitsOnly ? event.target.value.replace(/\D/g, "") : event.target.value)}
+      onChange={(event) =>
+        onChange(digitsOnly ? event.target.value.replace(/\D/g, "") : event.target.value)
+      }
       error={Boolean(error)}
       disabled={disabled}
       type={type}
@@ -174,75 +158,6 @@ export const SelectInput = ({
   </Field>
 );
 
-// A country code to choose and the digits of the number. It starts from the number it is given and is remade by its
-// key when a different number is loaded.
-export const PhoneInput = ({
-  label,
-  value,
-  onChange,
-  required,
-  span,
-  error,
-  helper,
-  disabled,
-  defaultCountry,
-}: InputProps & { defaultCountry: string }) => {
-  const initial = phoneInputStart(value, defaultCountry);
-  const [countryIso, setCountryIso] = useState(initial.countryIso);
-  const [national, setNational] = useState(initial.national);
-  const change = (nextIso: string, nextNational: string) => {
-    setCountryIso(nextIso);
-    setNational(nextNational);
-    onChange(phoneFrom(nextIso, nextNational));
-  };
-  // A default country that arrives once the input is on the page (the profile loads while the form is open) is taken
-  // only while none has been chosen, so a choice is never replaced and the digits typed so far are kept.
-  useEffect(() => {
-    if (countryIso || !defaultCountry) return;
-    setCountryIso(defaultCountry);
-    if (national) onChange(phoneFrom(defaultCountry, national));
-  }, [countryIso, defaultCountry, national, onChange]);
-  return (
-    <Field span={span} error={error} helper={helper}>
-      <Box sx={{ display: "grid", gridTemplateColumns: "minmax(96px, 112px) 1fr", gap: 1 }}>
-        <TextField
-          select
-          size="small"
-          label={required ? "Code *" : "Code"}
-          value={countryIso}
-          onChange={(event) => change(event.target.value, national)}
-          error={Boolean(error)}
-          disabled={disabled}
-          sx={selectSx}
-          slotProps={{
-            htmlInput: { "aria-label": `${label} country code` },
-            select: {
-              MenuProps: { slotProps: { paper: { sx: { maxHeight: 320 } } } },
-              renderValue: (iso) => COUNTRY_OPTIONS.find((option) => option.iso === iso)?.dialCode ?? "Code",
-            },
-          }}
-        >
-          {COUNTRY_OPTIONS.map((option) => (
-            <MenuItem key={option.iso} value={option.iso}>
-              {option.name} ({option.dialCode})
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          size="small"
-          label={required ? `${label} *` : label}
-          value={national}
-          onChange={(event) => change(countryIso, event.target.value.replace(/\D/g, "").slice(0, 15))}
-          error={Boolean(error)}
-          disabled={disabled}
-          sx={inputSx}
-          slotProps={{ htmlInput: { inputMode: "numeric", "aria-label": label, "aria-required": required } }}
-        />
-      </Box>
-    </Field>
-  );
-};
-
 interface SectionProps {
   // Left out for the first group, which continues from the top of the form.
   title?: string;
@@ -254,7 +169,14 @@ interface SectionProps {
 
 // A group of inputs, two to a row on a wide screen, with a title when it has one.
 export const Section = ({ title, note, fold, children }: SectionProps) => (
-  <Box sx={{ p: 3, borderTop: "1px solid", borderColor: "divider", "&:first-of-type": { borderTop: 0 } }}>
+  <Box
+    sx={{
+      p: 3,
+      borderTop: "1px solid",
+      borderColor: "divider",
+      "&:first-of-type": { borderTop: 0 },
+    }}
+  >
     <Stack direction="row" alignItems="flex-start" justifyContent="space-between" gap={2}>
       <Box sx={{ minWidth: 0 }}>
         {title && (
@@ -286,7 +208,14 @@ export const Section = ({ title, note, fold, children }: SectionProps) => (
       )}
     </Stack>
     {(!fold || fold.open) && (
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(12, 1fr)" }, gap: 2.5, mt: title || note ? 2 : 0 }}>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: { xs: "1fr", md: "repeat(12, 1fr)" },
+          gap: 2.5,
+          mt: title || note ? 2 : 0,
+        }}
+      >
         {children}
       </Box>
     )}
@@ -307,17 +236,29 @@ export const ListItem = ({
   disabled: boolean;
   children: React.ReactNode;
 }) => (
-  <Box sx={{ ...fullRowSx, p: 2, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}>
+  <Box
+    sx={{ ...fullRowSx, p: 2, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
+  >
     <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
       <Typography fontWeight={600} fontSize="0.9rem" color="text.primary">
         {title}
       </Typography>
       {canRemove && (
-        <Button size="small" startIcon={<Trash2 size={14} />} onClick={onRemove} disabled={disabled} sx={{ fontWeight: 600 }}>
+        <Button
+          size="small"
+          startIcon={<Trash2 size={14} />}
+          onClick={onRemove}
+          disabled={disabled}
+          sx={{ fontWeight: 600 }}
+        >
           Remove
         </Button>
       )}
     </Stack>
-    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(12, 1fr)" }, gap: 2.5 }}>{children}</Box>
+    <Box
+      sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(12, 1fr)" }, gap: 2.5 }}
+    >
+      {children}
+    </Box>
   </Box>
 );

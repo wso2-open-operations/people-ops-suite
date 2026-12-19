@@ -13,10 +13,9 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { CareersSiteRedirect, DocumentsNotOpen, RequireSignIn } from "@app/RouteGuards";
+import { CareersSiteRedirect, DocumentsForward, RequireSignIn } from "@app/RouteGuards";
 import { Navigate, type RouteObject } from "react-router-dom";
 
-import { DOCUMENTS_SUBMISSION_ENABLED } from "@config/constant";
 import Layout from "@layout/Layout";
 import NotFound from "@layout/pages/NotFound";
 import type { RouteHandle } from "@utils/routeData";
@@ -48,15 +47,14 @@ export const routes: RouteObject[] = [
           {
             path: "/applications/:id",
             element: <View.applications />,
-            handle: { needs: ["applications"] } satisfies RouteHandle,
+            // The profile gives the documents form the candidate's name.
+            handle: { needs: ["applications", "profile"] } satisfies RouteHandle,
           },
           {
             path: "/applications/:id/documents",
-            element: DOCUMENTS_SUBMISSION_ENABLED ? <View.documents /> : <DocumentsNotOpen />,
-            // While the step is closed the route only redirects, so it declares no needs of its own.
-            handle: {
-              needs: DOCUMENTS_SUBMISSION_ENABLED ? ["applications", "profile"] : [],
-            } satisfies RouteHandle,
+            element: <DocumentsForward />,
+            // The route only redirects, so it declares no needs of its own.
+            handle: { needs: [] } satisfies RouteHandle,
           },
         ],
       },

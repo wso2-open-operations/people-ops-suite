@@ -19,11 +19,9 @@ import { lazy } from "react";
 const landing = lazy(() => import("@view/landing/Landing"));
 const profile = lazy(() => import("@view/profile/Profile"));
 const applications = lazy(() => import("@view/applications/Applications"));
-const documents = lazy(() => import("@view/documents/Documents"));
 
 export const View = {
   landing,
   profile,
   applications,
-  documents,
 };
