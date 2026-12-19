@@ -157,6 +157,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         if authorization:checkPermissions([authorization:authorizedRoles.QR_EXPORT_ROLE], userInfo.groups) {
             privileges.push(authorization:QR_EXPORT_PRIVILEGE);
         }
+        if authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], userInfo.groups) {
+            privileges.push(authorization:RECRUITMENT_PRIVILEGE);
+        }
         boolean|error isLeadUser = database:isLead(userInfo.email);
         if isLeadUser is error {
             string customErr = "Error occurred while checking lead status";
@@ -1159,21 +1162,25 @@ service http:InterceptableService / on new http:Listener(9090) {
         return houses;
     }
 
-    # The candidates whose latest ATS offer is accepted, for People Ops onboarding. Admin only.
+    # The candidates whose latest ATS offer is accepted, for People Ops onboarding. Admins see them
+    # all; a recruiter sees the ones whose template names them.
     #
     # + ctx - Request context
+    # + mine - Keep only the new joiners whose template names the caller as recruiter; always so for
+    # a caller who isn't an admin
     # + startFrom - Earliest start date to include, yyyy-MM-dd; leave out for no lower limit
     # + startTo - Latest start date to include, yyyy-MM-dd; leave out for no upper limit
     # + return - The new joiners, soonest start first, each with where their onboarding email stands,
     # or 400 when a date can't be used
-    resource function get new\-joiners(http:RequestContext ctx, string? startFrom = (), string? startTo = ())
-        returns NewJoinerListItem[]|http:BadRequest|http:Forbidden|http:InternalServerError {
+    resource function get new\-joiners(http:RequestContext ctx, string? startFrom = (), string? startTo = (),
+            boolean mine = false) returns NewJoinerListItem[]|http:BadRequest|http:Forbidden|http:InternalServerError {
 
         authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
         if userInfo is error {
             return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
         }
-        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+        boolean isAdmin = authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups);
+        if !isAdmin && !authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], userInfo.groups) {
             log:printWarn("User is not authorized to view new joiners", invokerEmail = userInfo.email);
             return <http:Forbidden>{body: {message: "You are not authorized to view new joiners"}};
         }
@@ -1181,11 +1188,21 @@ service http:InterceptableService / on new http:Listener(9090) {
         if rangeError is string {
             return <http:BadRequest>{body: {message: rangeError}};
         }
-        ats:NewJoiner[]|error newJoiners = ats:getNewJoiners(startFrom, startTo);
-        if newJoiners is error {
+        ats:NewJoiner[]|error allNewJoiners = ats:getNewJoiners(startFrom, startTo);
+        if allNewJoiners is error {
             string customError = "Error getting new joiners";
-            log:printError(customError, newJoiners);
+            log:printError(customError, allNewJoiners);
             return <http:InternalServerError>{body: {message: customError}};
+        }
+        ats:NewJoiner[] newJoiners = allNewJoiners;
+        if mine || !isAdmin {
+            map<string>|error recruiters = database:getOnboardingEmailRecruiters();
+            if recruiters is error {
+                string customError = "Error getting new joiners";
+                log:printError(customError, recruiters);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            newJoiners = onboarding:handledBy(allNewJoiners, recruiters, userInfo.email);
         }
         // The whole list fails rather than show a sent email as not sent.
         map<string>|error statuses = database:getOnboardingEmailStatuses(
@@ -1212,9 +1229,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         if userInfo is error {
             return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
         }
-        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
-            log:printWarn("User is not authorized to view onboarding emails", invokerEmail = userInfo.email);
-            return <http:Forbidden>{body: {message: "You are not authorized to view onboarding emails"}};
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
         }
         return onboardingEmailView(candidateVacancyId);
     }
@@ -1236,9 +1253,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         if userInfo is error {
             return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
         }
-        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
-            log:printWarn("User is not authorized to edit onboarding emails", invokerEmail = userInfo.email);
-            return <http:Forbidden>{body: {message: "You are not authorized to edit onboarding emails"}};
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
         }
         onboarding:OnboardingEmailDraft|error checked = onboarding:checkDraft(draft);
         if checked is error {
@@ -1272,9 +1289,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         if userInfo is error {
             return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
         }
-        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
-            log:printWarn("User is not authorized to edit onboarding emails", invokerEmail = userInfo.email);
-            return <http:Forbidden>{body: {message: "You are not authorized to edit onboarding emails"}};
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
         }
         BuiltOnboardingEmail|http:NotFound|http:InternalServerError built = buildOnboardingEmail(candidateVacancyId);
         if built !is BuiltOnboardingEmail {
@@ -1307,9 +1324,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         if userInfo is error {
             return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
         }
-        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
-            log:printWarn("User is not authorized to send onboarding emails", invokerEmail = userInfo.email);
-            return <http:Forbidden>{body: {message: "You are not authorized to send onboarding emails"}};
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
         }
         string 'from = onboarding:onboardingEmailFrom.trim();
         if 'from == "" {

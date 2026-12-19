@@ -36,6 +36,9 @@ public type AppRoles record {|
     string RESIGNATION_ROLE;
     # Role granting access to the QR code report only
     string QR_EXPORT_ROLE;
+    # Role for recruiters, who work on the new joiners of the onboarding email templates that name them;
+    # left blank, nobody holds it
+    string RECRUITMENT_ROLE = "";
     # Roles for the external users(for vehicle saving purpose)
     string[] EXTERNAL_USER_ROLES = [];
 |};

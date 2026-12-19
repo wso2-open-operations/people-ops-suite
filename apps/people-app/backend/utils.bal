@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License. 
 import people.ats;
+import people.authorization;
 import people.database;
 import people.email;
 import people.onboarding;
@@ -1255,6 +1256,49 @@ isolated function normalizedEmailSet(json emails) returns string[] {
     }
     string[] unique = seen.keys();
     return unique.sort();
+}
+
+# Check the caller may work on a new joiner: an admin may on any, a recruiter on those whose
+# template names them.
+#
+# + caller - The caller
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - () when the caller may, otherwise 403, 404 when the application isn't a new joiner, or 500
+isolated function newJoinerAccess(authorization:CustomJwtPayload caller, int candidateVacancyId)
+        returns ()|http:Forbidden|http:NotFound|http:InternalServerError {
+    if authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], caller.groups) {
+        return;
+    }
+    if !authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], caller.groups) {
+        log:printWarn("User is not authorized to work on new joiners", invokerEmail = caller.email);
+        return <http:Forbidden>{body: {message: "You are not authorized to work on new joiners"}};
+    }
+    ats:NewJoiner|error? joiner = ats:getNewJoiner(candidateVacancyId);
+    if joiner is error {
+        string customError = "Error getting the new joiner";
+        log:printError(customError, joiner, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if joiner is () {
+        return <http:NotFound>{body: {message: "This application isn't a new joiner"}};
+    }
+    // The template is looked up as the email build does, by the offer's country as it is.
+    string? countryCode = joiner.offerCountry;
+    database:OnboardingEmailTemplate|error? template = ();
+    if countryCode is string && countryCode.trim() != "" && joiner.employmentType.trim() != "" {
+        template = database:getOnboardingEmailTemplate(countryCode, joiner.employmentType);
+    }
+    if template is error {
+        string customError = "Error getting the onboarding email template";
+        log:printError(customError, template, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if !onboarding:canHandle(false, true, caller.email, template is () ? () : template.recruiter) {
+        log:printWarn("User is not the recruiter of this new joiner", invokerEmail = caller.email,
+                candidateVacancyId = candidateVacancyId);
+        return <http:Forbidden>{body: {message: "You are not this new joiner's recruiter"}};
+    }
+    return;
 }
 
 # Build a new joiner's onboarding email from their country and employment type's template.

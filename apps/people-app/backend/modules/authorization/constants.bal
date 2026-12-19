@@ -30,3 +30,5 @@ public const EMPLOYEE_VIEW_PRIVILEGE = 989;
 public const RESIGNATION_PRIVILEGE = 985;
 # Access to the QR code report and nothing else: no employee profile visibility.
 public const QR_EXPORT_PRIVILEGE = 983;
+# Working on the new joiners of the onboarding email templates that name the user as recruiter.
+public const RECRUITMENT_PRIVILEGE = 981;

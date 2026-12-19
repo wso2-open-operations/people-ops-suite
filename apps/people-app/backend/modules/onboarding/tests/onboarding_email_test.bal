@@ -22,16 +22,17 @@ import ballerina/test;
 const SUBJECT = "Welcome Aboard - <!-- [FIRST_NAME] --> <!-- [LAST_NAME] -->";
 const BODY = "<p>Dear <!-- [FIRST_NAME] -->,</p><!-- a note for whoever edits this --><p>© <!--[YEAR]--> Choreo Labs</p>";
 
-isolated function joiner(string firstName = "Nimal", string lastName = "Perera") returns ats:NewJoiner => {
+isolated function joiner(string firstName = "Nimal", string lastName = "Perera", int candidateVacancyId = 42,
+        string employmentType = "Permanent", string? offerCountry = "LK") returns ats:NewJoiner => {
     offerId: 12,
-    candidateVacancyId: 42,
+    candidateVacancyId,
     firstName,
     lastName,
     personalEmail: " nimal@example.com ",
     position: "Software Engineer",
     offerType: "General",
-    employmentType: "Permanent",
-    offerCountry: "LK",
+    employmentType,
+    offerCountry,
     offerLocation: "Colombo",
     startDate: "2027-01-05",
     acceptedOn: "2026-12-10"
@@ -124,4 +125,32 @@ isolated function testAMissingTemplateIsExplained() {
             "The offer has no country, so no onboarding email can be chosen.");
     test:assertEquals(missingTemplateMessage("LK", ""),
             "The job requisition has no employment type, so no onboarding email can be chosen.");
+}
+
+@test:Config {}
+isolated function testAdminsCanHandleAnyNewJoiner() {
+    test:assertTrue(canHandle(true, false, "admin@example.com", ()));
+}
+
+@test:Config {}
+isolated function testTheTemplatesRecruiterCanHandleTheirNewJoiners() {
+    test:assertTrue(canHandle(false, true, "Recruiter@Example.com ", "recruiter@example.com"));
+    test:assertFalse(canHandle(false, true, "other@example.com", "recruiter@example.com"));
+    test:assertFalse(canHandle(false, true, "recruiter@example.com", ()));
+    test:assertFalse(canHandle(false, false, "recruiter@example.com", "recruiter@example.com"));
+}
+
+@test:Config {}
+isolated function testOnlyTheCallersNewJoinersAreKept() {
+    ats:NewJoiner lkPermanent = joiner(candidateVacancyId = 1);
+    ats:NewJoiner inInternship = joiner(candidateVacancyId = 2, employmentType = "Internship", offerCountry = "IN");
+    ats:NewJoiner noCountry = joiner(candidateVacancyId = 3, offerCountry = ());
+    ats:NewJoiner[] kept = handledBy([lkPermanent, inInternship, noCountry], {"LK|Permanent": "recruiter@example.com"},
+        "RECRUITER@example.com");
+    test:assertEquals(kept.map(j => j.candidateVacancyId), [lkPermanent.candidateVacancyId]);
+}
+
+@test:Config {}
+isolated function testTemplateKeyMatchesTheRecruiterMapsKeys() {
+    test:assertEquals(templateKey("LK", "Permanent"), "LK|Permanent");
 }

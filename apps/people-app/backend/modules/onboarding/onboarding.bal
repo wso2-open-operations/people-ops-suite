@@ -178,3 +178,51 @@ public isolated function withDraft(OnboardingEmail email, OnboardingEmailDraft d
     body: draft.body,
     attachments: email.attachments
 };
+
+# The key a template's recruiter is looked up by: the template's country and employment type, as
+# `database:getOnboardingEmailRecruiters` keys them.
+#
+# + countryCode - The template's country code, as a new joiner's offer country is
+# + employmentType - The template's employment type
+# + return - The key, such as `LK|Permanent`
+public isolated function templateKey(string? countryCode, string employmentType) returns string =>
+    string `${countryCode ?: ""}|${employmentType}`;
+
+# Whether the caller may work on a new joiner: an admin on any, a recruiter on those whose
+# template names them.
+#
+# + isAdmin - Whether the caller is a People Ops admin
+# + isRecruiter - Whether the caller is in the recruitment group
+# + callerEmail - The caller's email
+# + recruiter - The recruiter the joiner's template names, or () when it has none
+# + return - True when the caller may work on the new joiner
+public isolated function canHandle(boolean isAdmin, boolean isRecruiter, string callerEmail, string? recruiter)
+        returns boolean {
+    if isAdmin {
+        return true;
+    }
+    return isRecruiter && recruiter is string && sameEmail(callerEmail, recruiter);
+}
+
+# The new joiners whose template names the caller as its recruiter.
+#
+# + joiners - New joiners
+# + recruiters - Each template's recruiter, by `templateKey`
+# + callerEmail - The caller's email
+# + return - The joiners the caller is the recruiter of, in the same order
+public isolated function handledBy(ats:NewJoiner[] joiners, map<string> recruiters, string callerEmail)
+        returns ats:NewJoiner[] {
+    return from ats:NewJoiner joiner in joiners
+        let string? countryCode = joiner.offerCountry
+        where countryCode is string
+        let string? recruiter = recruiters[templateKey(countryCode, joiner.employmentType)]
+        where canHandle(false, true, callerEmail, recruiter)
+        select joiner;
+}
+
+# Whether two email addresses are the same, ignoring case and surrounding spaces.
+#
+# + a - An email address
+# + b - Another email address
+# + return - True when they are the same
+isolated function sameEmail(string a, string b) returns boolean => a.trim().toLowerAscii() == b.trim().toLowerAscii();
