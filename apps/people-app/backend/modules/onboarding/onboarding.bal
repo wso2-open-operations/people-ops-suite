@@ -23,6 +23,10 @@ import ballerina/lang.regexp;
 # sending an onboarding email fails.
 public configurable string onboardingEmailFrom = "";
 
+# The Careers app's address, for the link to a candidate's Documents step. Left empty, an onboarding
+# email can't use `<!-- [DOCUMENTS_LINK] -->`.
+public configurable string careersAppUrl = "";
+
 # A placeholder in a template: an HTML comment holding a name in brackets, such as
 # `<!-- [FIRST_NAME] -->`. Being a comment, an unfilled one stays hidden in the body, but not in
 # the subject, so every one must be filled.
@@ -41,23 +45,38 @@ final regexp:RegExp EMAIL_ADDRESS = re `[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+`
 # + template - Their country and employment type's template
 # + files - The files in the template's folder, attached as they are
 # + year - The current year, for the body's footer
+# + careersUrl - The Careers app's address, for `<!-- [DOCUMENTS_LINK] -->`
 # + return - The filled-in email, or an error naming a placeholder that can't be filled
 public isolated function composeEmail(ats:NewJoiner joiner, database:OnboardingEmailTemplate template,
-        storage:StoredFile[] files, int year) returns OnboardingEmail|error {
-    map<string> & readonly values = {
+        storage:StoredFile[] files, int year, string careersUrl = careersAppUrl) returns OnboardingEmail|error {
+    map<string> values = {
         "FIRST_NAME": joiner.firstName.trim(),
         "LAST_NAME": joiner.lastName.trim(),
         "YEAR": year.toString()
     };
+    // With no address, the placeholder stays unfilled and `fill` names it.
+    if careersUrl.trim() != "" {
+        values["DOCUMENTS_LINK"] = documentsLink(careersUrl, joiner.candidateVacancyId);
+    }
     return {
         candidateVacancyId: joiner.candidateVacancyId,
         to: joiner.personalEmail.trim(),
-        cc: addresses(template.cc),
-        subject: check fill(template.subject, values, false),
-        body: check fill(template.template, values, true),
+        cc: copiedAddresses(template.cc, template.recruiter),
+        subject: check fill(template.subject, values.cloneReadOnly(), false),
+        body: check fill(template.template, values.cloneReadOnly(), true),
         attachments: from storage:StoredFile file in files
             select {name: file.name, size: file.size}
     };
+}
+
+# The link to a candidate's Documents step in the Careers app.
+#
+# + careersUrl - The Careers app's address, with or without a trailing slash
+# + candidateVacancyId - The candidate's application
+# + return - The link
+public isolated function documentsLink(string careersUrl, int candidateVacancyId) returns string {
+    string base = re `/+$`.replace(careersUrl.trim(), "");
+    return string `${base}/applications/${candidateVacancyId}#documents`;
 }
 
 # Why a new joiner has no onboarding email, for the People Ops screen.
@@ -133,6 +152,29 @@ isolated function addresses(string? cc) returns string[] {
         let string address = part.trim()
         where address != ""
         select address;
+}
+
+# The addresses an onboarding email is copied to: the template's cc, then its recruiter. An address
+# repeated in another spelling of its case is kept once, as first written.
+#
+# + cc - The template's cc, or ()
+# + recruiter - The template's recruiter, or ()
+# + return - Each address once
+isolated function copiedAddresses(string? cc, string? recruiter) returns string[] {
+    string[] all = addresses(cc);
+    if recruiter is string && recruiter.trim() != "" {
+        all.push(recruiter.trim());
+    }
+    string[] seen = [];
+    string[] result = [];
+    foreach string address in all {
+        string key = address.toLowerAscii();
+        if seen.indexOf(key) is () {
+            seen.push(key);
+            result.push(address);
+        }
+    }
+    return result;
 }
 
 # Check HR's draft of an onboarding email and tidy it for saving: the subject trimmed, and each

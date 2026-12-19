@@ -38,7 +38,8 @@ isolated function joiner(string firstName = "Nimal", string lastName = "Perera",
     acceptedOn: "2026-12-10"
 };
 
-isolated function template(string subject = SUBJECT, string body = BODY, string? cc = "offers@example.com")
+isolated function template(string subject = SUBJECT, string body = BODY, string? cc = "offers@example.com",
+        string? recruiter = ())
         returns database:OnboardingEmailTemplate => {
     id: 1,
     countryCode: "LK",
@@ -47,7 +48,7 @@ isolated function template(string subject = SUBJECT, string body = BODY, string?
     template: body,
     documentLink: "LK/Permanent/",
     cc,
-    recruiter: ()
+    recruiter
 };
 
 final storage:StoredFile[] & readonly FILES = [
@@ -153,4 +154,40 @@ isolated function testOnlyTheCallersNewJoinersAreKept() {
 @test:Config {}
 isolated function testTemplateKeyMatchesTheRecruiterMapsKeys() {
     test:assertEquals(templateKey("LK", "Permanent"), "LK|Permanent");
+}
+
+@test:Config {}
+isolated function testDocumentsLinkDropsATrailingSlash() {
+    test:assertEquals(documentsLink("https://careers.example.com/", 42),
+        "https://careers.example.com/applications/42#documents");
+}
+
+@test:Config {}
+isolated function testTheLinkPlaceholderIsFilled() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(body = "<a href=\"<!-- [DOCUMENTS_LINK] -->\">Upload</a>"), FILES, 2026,
+        "https://careers.example.com");
+    test:assertTrue(email.body.includes("https://careers.example.com/applications/"), email.body);
+}
+
+@test:Config {}
+isolated function testABlankCareersUrlLeavesTheLinkUnfilled() {
+    OnboardingEmail|error email = composeEmail(joiner(), template(body = "<!-- [DOCUMENTS_LINK] -->"), FILES, 2026,
+        "");
+    test:assertTrue(email is error && email.message().includes("DOCUMENTS_LINK"));
+}
+
+@test:Config {}
+isolated function testTheRecruiterIsCopiedOnce() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(cc = "offers@example.com; Recruiter@example.com", recruiter = "recruiter@example.com"), FILES,
+        2026, "");
+    test:assertEquals(email.cc, ["offers@example.com", "Recruiter@example.com"]);
+}
+
+@test:Config {}
+isolated function testTheRecruiterIsAddedAfterTheTemplatesCc() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(cc = "offers@example.com", recruiter = " recruiter@example.com "), FILES, 2026, "");
+    test:assertEquals(email.cc, ["offers@example.com", "recruiter@example.com"]);
 }

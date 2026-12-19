@@ -68,6 +68,7 @@ sasToken = ""
 # The address onboarding emails are sent from. Left empty, the People App still starts and only
 # sending an onboarding email fails.
 [people.onboarding]
+careersAppUrl = ""
 onboardingEmailFrom = ""
 
 [people.wso2_coin]

@@ -2,8 +2,9 @@
 
 Builds a new joiner's onboarding email from their country and employment type's template
 (`onboarding_email_templates`). `composeEmail` fills the `<!-- [FIRST_NAME] -->`,
-`<!-- [LAST_NAME] -->` and `<!-- [YEAR] -->` placeholders, escaping names in the HTML body and
-keeping the subject on one line, splits the template's cc into addresses and lists the attached
+`<!-- [LAST_NAME] -->`, `<!-- [YEAR] -->` and `<!-- [DOCUMENTS_LINK] -->` placeholders (the link
+to the candidate's Documents step in the Careers app, filled only when `careersAppUrl` is set), escaping names in the HTML body and
+keeping the subject on one line, splits the template's cc into addresses, copies the template's recruiter on it (each address once, ignoring case) and lists the attached
 files. A placeholder it can't fill is an error, so a typo never reaches the joiner.
 `missingTemplateMessage` says why a joiner has no onboarding email.
 
