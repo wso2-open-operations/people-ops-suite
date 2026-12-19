@@ -17,7 +17,6 @@ import ballerina/lang.regexp;
 import ballerina/time;
 
 const string NIC_PATTERN = "^[A-Za-z0-9\\- ]{5,20}$";
-const string EMAIL_PATTERN = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$";
 const string PHONE_PATTERN = "^[0-9+\\-()\\s]*[0-9][0-9+\\-()\\s]*$";
 const string DATE_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
@@ -90,13 +89,6 @@ public isolated function savedDetailsProblem(PersonalDetails details) returns st
     string gender = details.gender.trim();
     if gender != "" && GENDERS.indexOf(gender) is () {
         return "Invalid gender selected";
-    }
-    string email = (details.personalEmail ?: "").trim();
-    if email.length() > 254 {
-        return "Email must be at most 254 characters";
-    }
-    if email != "" && !regexp:isFullMatch(re `${EMAIL_PATTERN}`, email) {
-        return "Invalid email format";
     }
     [string, string?][] phones = [
         ["personal phone number", details.personalPhone],

@@ -92,7 +92,6 @@ isolated function testSavedDetailsAreCheckedLikeTheWizard() {
     test:assertTrue(savedDetailsProblem({nicOrPassport: "12"}) is string);
     test:assertTrue(savedDetailsProblem({dob: "30/04/1995"}) is string);
     test:assertTrue(savedDetailsProblem({dob: "1995-02-30"}) is string);
-    test:assertTrue(savedDetailsProblem({personalEmail: "not-an-email"}) is string);
     test:assertTrue(savedDetailsProblem({personalPhone: "abc"}) is string);
     test:assertTrue(savedDetailsProblem({postalCode: "123456789012345678901"}) is string);
     test:assertTrue(savedDetailsProblem({emergencyContacts: [contact("1"), contact("2"), contact("3"), contact("4"), contact("5")]}) is string);

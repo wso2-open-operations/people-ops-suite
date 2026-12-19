@@ -55,7 +55,6 @@ public type EmergencyContact record {|
 # + dob - Date of birth, `yyyy-MM-dd`
 # + gender - Gender
 # + nationality - Nationality
-# + personalEmail - Personal email address
 # + personalPhone - Personal phone number
 # + residentNumber - Resident phone number
 # + addressLine1 - Address line 1
@@ -74,7 +73,6 @@ public type PersonalDetails record {|
     string dob = "";
     string gender = "";
     string nationality = "";
-    string? personalEmail = ();
     string? personalPhone = ();
     string? residentNumber = ();
     string? addressLine1 = ();
