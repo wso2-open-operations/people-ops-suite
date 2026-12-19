@@ -2132,6 +2132,23 @@ public isolated function getOnboardingEmailTemplate(string countryCode, string e
     return template is sql:NoRowsError ? () : template;
 }
 
+# Get the recruiter of each onboarding email template that names one.
+#
+# + return - Recruiter emails keyed `<countryCode>|<employmentType>`, leaving out templates whose
+# recruiter is blank, or an error
+public isolated function getOnboardingEmailRecruiters() returns map<string>|error {
+    stream<OnboardingEmailRecruiterRow, sql:Error?> rows = databaseClient->query(getOnboardingEmailRecruitersQuery());
+    map<string> recruiters = {};
+    check from OnboardingEmailRecruiterRow row in rows
+        do {
+            string recruiter = row.recruiter.trim();
+            if recruiter != "" {
+                recruiters[string `${row.countryCode}|${row.employmentType}`] = recruiter;
+            }
+        };
+    return recruiters;
+}
+
 # Read the onboarding email kept for one new joiner.
 #
 # + candidateVacancyId - ATS application ID of the new joiner

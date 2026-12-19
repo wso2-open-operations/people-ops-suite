@@ -45,7 +45,8 @@ isolated function template(string subject = SUBJECT, string body = BODY, string?
     subject,
     template: body,
     documentLink: "LK/Permanent/",
-    cc
+    cc,
+    recruiter: ()
 };
 
 final storage:StoredFile[] & readonly FILES = [

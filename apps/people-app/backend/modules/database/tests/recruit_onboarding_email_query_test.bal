@@ -152,3 +152,15 @@ isolated function testAnEmptyPageAsksTheDatabaseNothing() returns error? {
     // MySQL refuses an empty IN (), so no joiners means no query.
     test:assertEquals(check getOnboardingEmailStatuses([]), {});
 }
+
+@test:Config {}
+isolated function testTheTemplateReadsItsRecruiter() {
+    test:assertTrue(flatSql(getOnboardingEmailTemplateQuery("LK", "Permanent")).includes("recruiter"));
+}
+
+@test:Config {}
+isolated function testRecruitersAreReadForTemplatesThatHaveOne() {
+    string sql = flatSql(getOnboardingEmailRecruitersQuery());
+    test:assertTrue(sql.includes("FROM onboarding_email_templates"), sql);
+    test:assertTrue(sql.includes("WHERE recruiter IS NOT NULL"), sql);
+}

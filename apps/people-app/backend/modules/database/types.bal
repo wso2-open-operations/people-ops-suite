@@ -1821,6 +1821,8 @@ public type OnboardingEmailTemplate record {|
     string documentLink;
     # Addresses copied on the email, comma-separated
     string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
 |};
 
 # The onboarding email kept for one new joiner in `recruit`.
@@ -1833,6 +1835,16 @@ public type RecruitOnboardingEmail record {|
     string? sentBy;
     # When it was sent, "yyyy-MM-dd HH:mm:ss", once sent
     string? sentOn;
+|};
+
+# One onboarding email template's recruiter, as the database returns it.
+type OnboardingEmailRecruiterRow record {|
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Work email of the recruiter
+    string recruiter;
 |};
 
 # One new joiner's saved onboarding email status, from `recruit`.

@@ -3471,10 +3471,22 @@ isolated function getOnboardingEmailTemplateQuery(string countryCode, string emp
         subject,
         template,
         document_link AS documentLink,
-        cc
+        cc,
+        recruiter
      FROM onboarding_email_templates
      WHERE country_code = ${countryCode}
         AND employment_type = ${employmentType}`;
+
+# Fetch the recruiter of every onboarding email template that names one.
+#
+# + return - Parameterized query returning the country code, employment type and recruiter
+isolated function getOnboardingEmailRecruitersQuery() returns sql:ParameterizedQuery =>
+    `SELECT
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        recruiter
+     FROM onboarding_email_templates
+     WHERE recruiter IS NOT NULL`;
 
 # The onboarding email kept for one new joiner.
 #

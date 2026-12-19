@@ -479,6 +479,8 @@ CREATE TABLE `onboarding_email_templates` (
   `document_link` VARCHAR(500) NOT NULL,
   -- Addresses copied on the email, comma-separated, e.g. 'offers@choreolabs.com'
   `cc` VARCHAR(500) NULL,
+  -- Work email of the person responsible for this country and employment type
+  `recruiter` VARCHAR(254) NULL,
   `created_by` VARCHAR(254) NOT NULL,
   `created_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   `updated_by` VARCHAR(254) NOT NULL,
