@@ -64,3 +64,8 @@ const CSV_FIELD_EMERGENCY_CONTACT_RELATIONSHIP = "emergencyContactRelationship";
 const CSV_FIELD_EMERGENCY_CONTACT_TELEPHONE = "emergencyContactTelephone";
 const CSV_FIELD_OFFICE = "office";
 const CSV_FIELD_UNIT = "unit";
+
+# Onboarding email templates
+const TEMPLATES_FORBIDDEN = "You are not authorized to manage onboarding email templates";
+const TEMPLATE_NOT_FOUND = "Onboarding email template not found";
+const TEMPLATE_STALE = "Someone else changed this template. Reload to see their version.";

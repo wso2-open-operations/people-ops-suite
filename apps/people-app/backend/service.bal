@@ -1405,6 +1405,312 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         return view;
     }
 
+    # The onboarding email templates, without their bodies, each with how many files it attaches.
+    #
+    # + ctx - Request context
+    # + return - The templates ordered by country then employment type, or an error
+    resource function get onboarding\-email\-templates(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailTemplateListItem[]|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to list onboarding email templates", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Couldn't read the onboarding email templates";
+        database:OnboardingEmailTemplateSummary[]|error summaries = database:getOnboardingEmailTemplates();
+        if summaries is error {
+            log:printError(customError, summaries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        onboarding:OnboardingEmailTemplateListItem[] items = [];
+        foreach database:OnboardingEmailTemplateSummary summary in summaries {
+            storage:StoredFile[]|error files = storage:listFiles(summary.documentLink);
+            if files is error {
+                log:printError(customError, files, id = summary.id);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            items.push(onboarding:templateListItem(summary, files.length()));
+        }
+        return items;
+    }
+
+    # What a new onboarding email template can be made for: the hiring locations, the employment types
+    # and the country and type pairs whose new joiners have no template.
+    #
+    # + ctx - Request context
+    # + return - The choices, or an error
+    resource function get onboarding\-email\-templates/choices(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailTemplateChoices|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read onboarding email template choices",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Couldn't read the onboarding email template choices";
+        string[]|error countryCodes = database:getHiringLocationCountryCodes();
+        if countryCodes is error {
+            log:printError(customError, countryCodes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
+        if employmentTypes is error {
+            log:printError(customError, employmentTypes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        database:OnboardingEmailTemplateSummary[]|error summaries = database:getOnboardingEmailTemplates();
+        if summaries is error {
+            log:printError(customError, summaries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string[] templateKeys = from database:OnboardingEmailTemplateSummary summary in summaries
+            select onboarding:templateKey(summary.countryCode, summary.employmentType);
+        ats:NewJoiner[]|error joiners = ats:getNewJoiners(onboarding:missingWindowStart(time:utcNow()));
+        if joiners is error {
+            log:printError(customError, joiners);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        map<string>|error statuses = database:getOnboardingEmailStatuses(
+                from ats:NewJoiner joiner in joiners select joiner.candidateVacancyId);
+        if statuses is error {
+            log:printError(customError, statuses);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        [onboarding:MissingTemplate[], int] [missing, unplaced] =
+            onboarding:missingTemplates(joiners, statuses, templateKeys, countryCodes);
+        return {countryCodes, employmentTypes, missing, unplaced};
+    }
+
+    # One onboarding email template with its body and files.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + return - The template, 404 when there is none, or an error
+    resource function get onboarding\-email\-templates/[int id](http:RequestContext ctx)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read an onboarding email template", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view !is onboarding:OnboardingEmailTemplateView {
+            return view;
+        }
+        // The body is HR's own text, not for a shared cache or the browser's history.
+        return <http:Ok>{body: view, headers: {"Cache-Control": "no-store, private"}};
+    }
+
+    # Creates the onboarding email template for a country and employment type.
+    #
+    # + ctx - Request context
+    # + payload - The country, employment type and the template's content
+    # + return - The new template, 400 saying what to fix, or 409 when the pair already has one
+    resource function post onboarding\-email\-templates(http:RequestContext ctx,
+            onboarding:NewOnboardingEmailTemplate payload)
+        returns http:Created|http:BadRequest|http:Forbidden|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to create an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateContent|error content = onboarding:checkTemplate(
+                {subject: payload.subject, body: payload.body, cc: payload.cc, recruiter: payload.recruiter});
+        if content is error {
+            return <http:BadRequest>{body: {message: content.message()}};
+        }
+        string countryCode = payload.countryCode.trim();
+        string employmentType = payload.employmentType.trim();
+        string customError = "Error creating the onboarding email template";
+        string[]|error countryCodes = database:getHiringLocationCountryCodes();
+        if countryCodes is error {
+            log:printError(customError, countryCodes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if countryCodes.indexOf(countryCode) is () {
+            return <http:BadRequest>{body: {message: string `${countryCode} isn't a hiring location in the People App yet.`}};
+        }
+        string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
+        if employmentTypes is error {
+            log:printError(customError, employmentTypes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if employmentTypes.indexOf(employmentType) is () {
+            return <http:BadRequest>{body: {message: string `No ATS requisition uses the employment type "${employmentType}".`}};
+        }
+        int|error id = database:addOnboardingEmailTemplate(countryCode, employmentType,
+                storage:templateFolder(countryCode, employmentType), onboarding:templateFields(content), userInfo.email);
+        if id is database:DuplicateOnboardingEmailTemplateError {
+            return <http:Conflict>{body: {message: string `There's already an onboarding email for ${countryCode} ${employmentType} offers.`}};
+        }
+        if id is error {
+            log:printError(customError, id, countryCode = countryCode, employmentType = employmentType);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template created", countryCode = countryCode,
+                employmentType = employmentType, invokerEmail = userInfo.email);
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view is onboarding:OnboardingEmailTemplateView {
+            return <http:Created>{body: view};
+        }
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+
+    # Saves a change to an onboarding email template, unless someone else changed it since the admin
+    # opened it.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + payload - The version the admin opened and the template's new content
+    # + return - The template as saved, 400 saying what to fix, 404 when it is gone, or 409 when it
+    # changed meanwhile
+    resource function patch onboarding\-email\-templates/[int id](http:RequestContext ctx,
+            onboarding:OnboardingEmailTemplateChange payload)
+        returns onboarding:OnboardingEmailTemplateView|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to change an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateContent|error content = onboarding:checkTemplate(
+                {subject: payload.subject, body: payload.body, cc: payload.cc, recruiter: payload.recruiter});
+        if content is error {
+            return <http:BadRequest>{body: {message: content.message()}};
+        }
+        string customError = "Error saving the onboarding email template";
+        boolean|error changed = database:updateOnboardingEmailTemplate(id, payload.version,
+                onboarding:templateFields(content), userInfo.email);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if !changed {
+            // Gone, or changed by someone else: only the row says which.
+            database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+            if row is error {
+                log:printError(customError, row, id = id);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            if row is () {
+                return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+            }
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        log:printInfo("Onboarding email template changed", id = id, invokerEmail = userInfo.email);
+        return templateViewOrError(id);
+    }
+
+    # Deletes an onboarding email template, and its files when no other template uses the folder.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + version - The version the admin opened
+    # + return - 204 when deleted, 404 when it is gone, or 409 when it changed meanwhile
+    resource function delete onboarding\-email\-templates/[int id](http:RequestContext ctx, string version)
+        returns http:NoContent|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to delete an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Error deleting the onboarding email template";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        // Before any file is touched.
+        if row.version != version {
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        int|error sharing = database:countOnboardingEmailTemplatesInFolder(row.documentLink);
+        if sharing is error {
+            log:printError(customError, sharing, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if sharing == 1 {
+            string filesError = "Couldn't delete the template's files. Nothing else was changed; try again.";
+            storage:StoredFile[]|error files = storage:listFiles(row.documentLink);
+            if files is error {
+                log:printError(filesError, files, id = id);
+                return <http:InternalServerError>{body: {message: filesError}};
+            }
+            foreach storage:StoredFile file in files {
+                error? deleted = storage:deleteTemplateFile(row.documentLink, file.name);
+                if deleted is error {
+                    log:printError(filesError, deleted, id = id);
+                    return <http:InternalServerError>{body: {message: filesError}};
+                }
+            }
+        }
+        boolean|error removed = database:deleteOnboardingEmailTemplate(id, version);
+        if removed is error {
+            log:printError(customError, removed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if !removed {
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        log:printInfo("Onboarding email template deleted", countryCode = row.countryCode,
+                employmentType = row.employmentType, invokerEmail = userInfo.email);
+        return <http:NoContent>{};
+    }
+
+    # A template's subject and body filled in with a sample new joiner, as HR sees it before saving.
+    #
+    # + ctx - Request context
+    # + payload - The subject and body to fill in
+    # + return - The filled-in subject and body, or 400 naming a placeholder that can't be filled
+    resource function post onboarding\-email\-templates/preview(http:RequestContext ctx,
+            onboarding:TemplatePreviewRequest payload)
+        returns http:Ok|http:BadRequest|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to preview an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:TemplatePreview|error preview = onboarding:previewTemplate(payload, time:utcToCivil(time:utcNow()).year);
+        if preview is error {
+            return <http:BadRequest>{body: {message: preview.message()}};
+        }
+        return <http:Ok>{body: preview};
+    }
+
     # A candidate's documents step, for the Careers app: where it stands, their saved personal details
     # and their uploaded files. Before the onboarding email is sent, only its status.
     #

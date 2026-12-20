@@ -1814,3 +1814,27 @@ isolated function changedNewJoinerDocuments(int candidateVacancyId)
     }
     return found;
 }
+
+# An onboarding email template with the files in its folder, as opened for editing.
+#
+# + id - Template ID
+# + return - The template; 404 when there is none; or 500
+isolated function templateViewOrError(int id)
+        returns onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError {
+    database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+    if row is error {
+        string customError = "Error getting the onboarding email template";
+        log:printError(customError, row, id = id);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    if row is () {
+        return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+    }
+    storage:StoredFile[]|error files = storage:listFiles(row.documentLink);
+    if files is error {
+        string customError = "Error getting the onboarding email template's files";
+        log:printError(customError, files, id = id);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    return onboarding:templateView(row, files);
+}
