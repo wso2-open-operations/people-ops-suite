@@ -1570,7 +1570,12 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if view is onboarding:OnboardingEmailTemplateView {
             return <http:Created>{body: view};
         }
-        return <http:InternalServerError>{body: {message: customError}};
+        // The row exists, so say so: a retry would only get a confusing 409.
+        string unreadable = "The template was saved, but couldn't be loaded. Reload the list to open it.";
+        log:printError("Onboarding email template was created but couldn't be read back",
+                id = id, countryCode = countryCode, employmentType = employmentType,
+                reason = view is http:NotFound ? "the row was not found" : "reading the row or its files failed (logged above)");
+        return <http:InternalServerError>{body: {message: unreadable}};
     }
 
     # Saves a change to an onboarding email template, unless someone else changed it since the admin
