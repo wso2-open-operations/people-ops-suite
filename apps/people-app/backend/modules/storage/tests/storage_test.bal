@@ -170,3 +170,32 @@ isolated function testUnconfiguredDocumentsStorageSaysSo() {
     test:assertTrue(writeDocument(7, "a.pdf", [1], "application/pdf") is error);
     test:assertTrue(deleteDocument(7, "a.pdf") is error);
 }
+
+@test:Config {}
+isolated function testTemplateFolderKeepsPlainNames() {
+    test:assertEquals(templateFolder("LK", "Permanent"), "LK/Permanent/");
+    test:assertEquals(templateFolder(" UAE ", "Full Time"), "UAE/Full Time/");
+}
+
+@test:Config {}
+isolated function testTemplateFolderReplacesUnsafeCharacters() {
+    test:assertEquals(templateFolder("LK", "Part/Time"), "LK/Part-Time/");
+    test:assertEquals(templateFolder("..", "a.b"), "--/a-b/");
+    test:assertEquals(templateFolder("LK", ""), "LK/-/");
+    foreach [string, string] [c, t] in [["x/y", ".."], ["LK", "Intern\\ship"], ["ñ", "Über"]] {
+        test:assertEquals(checkFolder(templateFolder(c, t)), (), c + t);
+    }
+}
+
+@test:Config {}
+isolated function testTemplateFilePathEncodesTheName() returns error? {
+    test:assertEquals(check templateFilePath("c", "LK/Full Time/", "Jane #2 100%.pdf", "sv=x"),
+        "/c/LK/Full%20Time/Jane%20%232%20100%25.pdf?sv=x");
+}
+
+@test:Config {}
+isolated function testTemplateFilePathRefusesEscapes() {
+    test:assertTrue(templateFilePath("c", "LK/Permanent/", "a/b.pdf", "sv=x") is error);
+    test:assertTrue(templateFilePath("c", "../", "a.pdf", "sv=x") is error);
+    test:assertTrue(templateFilePath("c", "LK/Permanent/", "..", "sv=x") is error);
+}

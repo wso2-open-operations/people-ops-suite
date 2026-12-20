@@ -36,9 +36,10 @@ const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 # because every call checks the settings first.
 const CLOSED_STORAGE_URL = "http://storage.invalid";
 
+// Never chunked: Azure's Put Blob needs a Content-Length, and the client otherwise chunks any body of 8 KB or more.
 final http:Client storageClient = check new (
     onboardingStorageConfig.baseUrl == "" ? CLOSED_STORAGE_URL : onboardingStorageConfig.baseUrl,
-    {httpVersion: http:HTTP_1_1, timeout: STORAGE_TIMEOUT_SECONDS}
+    {httpVersion: http:HTTP_1_1, http1Settings: {chunking: http:CHUNKING_NEVER}, timeout: STORAGE_TIMEOUT_SECONDS}
 );
 
 // Never chunked: Azure's Put Blob needs a Content-Length, and the client otherwise chunks any body of 8 KB or more.
@@ -108,7 +109,7 @@ public isolated function listDocuments(int candidateVacancyId) returns StoredFil
     StoredFile[] files = [];
     string? marker = ();
     while true {
-        http:Response response = check sendDocumentRequest(
+        http:Response response = check sendBlobRequest(documentsClient, documentsSas(),
                 check listPath(documentsStorageConfig.container, folder, documentsSas(), marker), "GET");
         if response.statusCode != http:STATUS_OK {
             return storageError(response);
@@ -135,7 +136,7 @@ public isolated function readDocument(int candidateVacancyId, string name) retur
         return error(DOCUMENTS_NOT_CONFIGURED);
     }
     check checkDocumentName(name);
-    http:Response response = check sendDocumentRequest(check documentPath(documentsStorageConfig.container,
+    http:Response response = check sendBlobRequest(documentsClient, documentsSas(), check documentPath(documentsStorageConfig.container,
             candidateVacancyId, name, documentsSas()), "GET");
     if response.statusCode == http:STATUS_NOT_FOUND {
         return error(string `No document "${name}" for application ${candidateVacancyId}`);
@@ -159,7 +160,7 @@ public isolated function writeDocument(int candidateVacancyId, string name, byte
         return error(DOCUMENTS_NOT_CONFIGURED);
     }
     check checkDocumentName(name);
-    http:Response response = check sendDocumentRequest(check documentPath(documentsStorageConfig.container,
+    http:Response response = check sendBlobRequest(documentsClient, documentsSas(), check documentPath(documentsStorageConfig.container,
             candidateVacancyId, name, documentsSas()), "PUT", content, contentType);
     if response.statusCode != http:STATUS_CREATED {
         return storageError(response);
@@ -176,7 +177,7 @@ public isolated function deleteDocument(int candidateVacancyId, string name) ret
         return error(DOCUMENTS_NOT_CONFIGURED);
     }
     check checkDocumentName(name);
-    http:Response response = check sendDocumentRequest(check documentPath(documentsStorageConfig.container,
+    http:Response response = check sendBlobRequest(documentsClient, documentsSas(), check documentPath(documentsStorageConfig.container,
             candidateVacancyId, name, documentsSas()), "DELETE");
     if response.statusCode != http:STATUS_ACCEPTED && response.statusCode != http:STATUS_NOT_FOUND {
         return storageError(response);
@@ -195,26 +196,27 @@ isolated function documentsSas() returns string {
 isolated function documentFolder(int candidateVacancyId) returns string =>
     string `onboarding/${candidateVacancyId}/`;
 
-# Send a request to the Careers container. A failure's message has the SAS token taken out,
+# Send a request to a storage container. A failure's message has the SAS token taken out,
 # since the request path carries it.
 #
+# + storage - The client for the container's account
+# + sas - The container's SAS token, without a leading "?"
 # + path - Request path, with the SAS token as its query
 # + method - GET, PUT or DELETE
 # + content - Body for a PUT
 # + contentType - Content type for a PUT
 # + return - The response, or an error without the token
-isolated function sendDocumentRequest(string path, "GET"|"PUT"|"DELETE" method, byte[] content = [],
-        string contentType = DEFAULT_CONTENT_TYPE) returns http:Response|error {
+isolated function sendBlobRequest(http:Client storage, string sas, string path, "GET"|"PUT"|"DELETE" method,
+        byte[] content = [], string contentType = DEFAULT_CONTENT_TYPE) returns http:Response|error {
     http:Request request = new;
     request.setHeader("x-ms-version", STORAGE_API_VERSION);
     if method == "PUT" {
         request.setHeader("x-ms-blob-type", "BlockBlob");
         request.setBinaryPayload(content, contentType == "" ? DEFAULT_CONTENT_TYPE : contentType);
     }
-    http:Response|error response = documentsClient->execute(method, path, request);
+    http:Response|error response = storage->execute(method, path, request);
     if response is error {
-        return error(withoutSas(string `Documents storage could not be reached: ${response.message()}`,
-                documentsSas()));
+        return error(withoutSas(string `Storage could not be reached: ${response.message()}`, sas));
     }
     return response;
 }
@@ -263,6 +265,71 @@ isolated function checkDocumentName(string name) returns error? {
 isolated function documentPath(string container, int candidateVacancyId, string name, string sas)
         returns string|error =>
     string `/${container}/${documentFolder(candidateVacancyId)}${check encode(name)}?${sas}`;
+
+# The folder of an onboarding email template: "<country>/<type>/". Each part is trimmed, and any
+# character other than a letter, digit, space or hyphen becomes "-", so the folder stays inside
+# its own path and passes checkFolder. An empty part becomes "-".
+#
+# + countryCode - The template's country code
+# + employmentType - The template's employment type
+# + return - The folder, ending in "/"
+public isolated function templateFolder(string countryCode, string employmentType) returns string =>
+    string `${folderPart(countryCode)}/${folderPart(employmentType)}/`;
+
+isolated function folderPart(string text) returns string {
+    string part = re `[^A-Za-z0-9 \-]`.replaceAll(text.trim(), "-");
+    return part == "" ? "-" : part;
+}
+
+# Save a file in a template's folder, replacing one with the same name.
+#
+# + folder - The template's folder, from templateFolder
+# + name - The file's name
+# + content - The file's bytes
+# + contentType - The file's content type
+# + return - An error when it could not be saved
+public isolated function writeTemplateFile(string folder, string name, byte[] content, string contentType)
+        returns error? {
+    if !isConfigured() {
+        return error(NOT_CONFIGURED);
+    }
+    http:Response response = check sendBlobRequest(storageClient, sasQuery(),
+            check templateFilePath(onboardingStorageConfig.container, folder, name, sasQuery()), "PUT", content,
+            contentType);
+    if response.statusCode != http:STATUS_CREATED {
+        return storageError(response);
+    }
+}
+
+# Delete a file from a template's folder. A file that is already gone counts as deleted.
+#
+# + folder - The template's folder, from templateFolder
+# + name - The file's name
+# + return - An error when it could not be deleted
+public isolated function deleteTemplateFile(string folder, string name) returns error? {
+    if !isConfigured() {
+        return error(NOT_CONFIGURED);
+    }
+    http:Response response = check sendBlobRequest(storageClient, sasQuery(),
+            check templateFilePath(onboardingStorageConfig.container, folder, name, sasQuery()), "DELETE");
+    if response.statusCode != http:STATUS_ACCEPTED && response.statusCode != http:STATUS_NOT_FOUND {
+        return storageError(response);
+    }
+}
+
+# The request path of a file in a template's folder, with its name encoded.
+#
+# + container - Container name
+# + folder - The template's folder
+# + name - The file's name
+# + sas - SAS token, without a leading "?"
+# + return - The request path, or an error
+isolated function templateFilePath(string container, string folder, string name, string sas)
+        returns string|error {
+    check checkFolder(folder);
+    check checkDocumentName(name);
+    return filePath(container, folder + name, sas);
+}
 
 isolated function isConfigured() returns boolean =>
     onboardingStorageConfig.baseUrl != "" && onboardingStorageConfig.container != ""
