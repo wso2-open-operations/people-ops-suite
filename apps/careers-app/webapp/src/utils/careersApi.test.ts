@@ -147,14 +147,15 @@ describe("the onboarding documents", () => {
     });
   });
 
-  it("uploads a file as form data under file, with no replace flag for a new one", async () => {
+  it("uploads a file as JSON with its name and its base64 content, with no replace flag for a new one", async () => {
     await uploadDocument("a1", new File(["x"], "id.pdf"), false);
     const [config] = adapter.mock.calls[0];
     expect(config.method).toBe("post");
     expect(config.url).toBe("/applications/a1/documents/files");
     expect(config.params).toBeUndefined();
     expect(config.timeout).toBe(120_000);
-    expect((config.data as FormData).get("file")).toBeInstanceOf(File);
+    const body = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+    expect(body).toEqual({ name: "id.pdf", content: "eA==" });
   });
 
   it("asks to replace a file that exists", async () => {

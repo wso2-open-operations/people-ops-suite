@@ -33,6 +33,7 @@ import {
   OFFER_NOT_FOUND_ERROR,
 } from "@config/constant";
 import { APIService } from "@utils/apiService";
+import { bytesToBase64 } from "@utils/base64";
 
 // The calls to the careers backend. Each goes through the app's one HTTP client, which adds the candidate's ID token
 // and renews it when the backend refuses it.
@@ -126,19 +127,23 @@ export async function savePersonalDetails(
   ).data;
 }
 
-// Uploads one file; replace is true when a file of that name is already there.
+// Uploads one file as JSON with its name and its bytes in base64, because Cloudflare challenges a request body of raw
+// binary. replace is true when a file of that name is already there.
 export async function uploadDocument(
   applicationId: string,
   file: File,
   replace: boolean,
 ): Promise<OnboardingDocuments> {
-  const form = new FormData();
-  form.append("file", file);
+  const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
   return (
-    await api().post<OnboardingDocuments>(`${documentsUrl(applicationId)}/files`, form, {
-      timeout: DOCUMENT_UPLOAD_TIMEOUT_MS,
-      ...(replace ? { params: { replace: true } } : {}),
-    })
+    await api().post<OnboardingDocuments>(
+      `${documentsUrl(applicationId)}/files`,
+      { name: file.name, content },
+      {
+        timeout: DOCUMENT_UPLOAD_TIMEOUT_MS,
+        ...(replace ? { params: { replace: true } } : {}),
+      },
+    )
   ).data;
 }
 
