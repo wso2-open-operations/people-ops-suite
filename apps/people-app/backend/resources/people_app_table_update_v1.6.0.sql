@@ -185,5 +185,5 @@ CREATE TABLE `recruit` (
     CHECK ((`documents_status` <=> 'VERIFIED') = (`documents_verified_by` IS NOT NULL AND `documents_verified_on` IS NOT NULL)),
   -- Documents open only once the onboarding email is sent
   CONSTRAINT `chk_recruit_documents_open`
-    CHECK (`documents_status` IS NULL OR `onboarding_email_status` = 'SENT')
+    CHECK (`documents_status` IS NULL OR `onboarding_email_status` <=> 'SENT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
