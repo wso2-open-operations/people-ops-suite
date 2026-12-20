@@ -22,6 +22,15 @@ public type PeopleAppConfig record {|
     string clientSecret;
 |};
 
+# A file to upload: its name and its bytes.
+#
+# + name - The file's name
+# + content - The file's bytes in standard base64
+public type FileUpload record {|
+    string name;
+    string content;
+|};
+
 type TokenResponse record {
     string access_token;
     int expires_in;

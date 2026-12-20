@@ -30,8 +30,8 @@ const decimal UPSTREAM_TIMEOUT_SECONDS = 15;
 // The longest an upload waits: a file of up to 10 MB passes through this service on its way.
 const decimal UPLOAD_TIMEOUT_SECONDS = 120;
 
-# The most bytes of one upload request: a 10 MB file plus 64 KB for the multipart framing.
-public const int MAX_UPLOAD_BYTES = 10551296;
+// The most bytes of one upload request: the base64 of a 10 MB file (13981016) plus 64 KB for the name and the JSON.
+public const int MAX_UPLOAD_BYTES = 14046552;
 
 const string CANDIDATE_EMAIL_HEADER = "x-candidate-email";
 
@@ -139,18 +139,13 @@ public isolated function savePersonalDetails(string applicationId, string email,
     });
 }
 
-# Sends a multipart body as it is, with its own Content-Type, which carries the boundary.
-public isolated function uploadFile(string applicationId, string email, byte[] body, string contentType,
-        boolean replace, string requestId) returns http:Response|error {
-    final readonly & byte[] content = body.cloneReadOnly();
+# Uploads one file, as JSON with its name and its content in base64.
+public isolated function uploadFile(string applicationId, string email, FileUpload upload, boolean replace,
+        string requestId) returns http:Response|error {
+    final readonly & FileUpload body = upload.cloneReadOnly();
     final string path = documentsPath(applicationId, "/files" + (replace ? "?replace=true" : ""));
     return withToken(isolated function(string token) returns http:Response|error {
-        http:Request req = new;
-        req.setBinaryPayload(content, contentType);
-        foreach [string, string] [name, value] in authHeaders(token, email, requestId).entries() {
-            req.setHeader(name, value);
-        }
-        return peopleUploadHttpClient->post(path, req);
+        return peopleUploadHttpClient->post(path, body, authHeaders(token, email, requestId));
     });
 }
 

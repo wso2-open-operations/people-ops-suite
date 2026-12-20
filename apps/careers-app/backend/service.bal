@@ -20,6 +20,7 @@ import wso2/careers_app.types;
 import wso2/careers_app.vacancy;
 
 import ballerina/http;
+import ballerina/io;
 import ballerina/log;
 
 # Whether the request declares a body larger than the limit. The listener's own limit still applies to a request
@@ -216,7 +217,8 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             "Failed to save your details", requestId);
     }
 
-    # Uploads one file for the signed-in candidate. The multipart body goes to the People App as it is.
+    # Uploads one file for the signed-in candidate, sent as JSON with its name and its content in base64. The People App
+    # decodes and checks the file; this service only passes it on.
     resource function post applications/[string applicationId]/documents/files(http:Request req,
             http:RequestContext ctx, boolean replace = false)
             returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
@@ -230,12 +232,23 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if exceeds(req, people:MAX_UPLOAD_BYTES) {
             return <http:PayloadTooLarge>{body: {message: TOO_LARGE_MESSAGE}};
         }
-        string contentType = req.getContentType();
-        byte[]|error content = req.getBinaryPayload();
-        if contentType == "" || content is error {
-            return <http:BadRequest>{body: {message: "The file could not be read."}};
+        stream<byte[], io:Error?>|error chunks = req.getByteStream();
+        if chunks is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
         }
-        return peopleReply(people:uploadFile(applicationId, caller.email, content, contentType, replace, requestId),
+        byte[]|error body = types:readUpTo(chunks, people:MAX_UPLOAD_BYTES);
+        if body is types:BodyTooLargeError {
+            return <http:PayloadTooLarge>{body: {message: TOO_LARGE_MESSAGE}};
+        }
+        string|error text = body is byte[] ? string:fromBytes(body) : body;
+        if text is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
+        }
+        people:FileUpload|error upload = text.fromJsonStringWithType();
+        if upload is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
+        }
+        return peopleReply(people:uploadFile(applicationId, caller.email, upload, replace, requestId),
             "Failed to upload the file", requestId);
     }
 
@@ -274,6 +287,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
 }
 
 const string TOO_LARGE_MESSAGE = "Each file can be up to 10 MB.";
+const string UNREADABLE_FILE_MESSAGE = "The file could not be read.";
 
 # The caller, once the application is known to be an accepted offer of their own.
 isolated function acceptedCaller(http:RequestContext ctx, string applicationId, string requestId)
