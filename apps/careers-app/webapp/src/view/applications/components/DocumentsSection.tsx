@@ -223,6 +223,10 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefres
       {documents.status === "READY" && (
         <Box sx={{ px: 3, pt: 2 }}>
           <Chip label="Sent for review" color="success" size="small" />
+          <Typography variant="body2" color="text.secondary" sx={{ pt: 1 }}>
+            Changing anything takes your documents back from review. Press Mark as complete again
+            when you're done.
+          </Typography>
         </Box>
       )}
       {verified && (

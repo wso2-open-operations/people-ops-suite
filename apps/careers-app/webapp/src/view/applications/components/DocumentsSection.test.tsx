@@ -118,6 +118,17 @@ describe("DocumentsSection", () => {
     expect(html).toContain("Mark as complete");
   });
 
+  it("tells the candidate in READY that a change takes their documents back from review", () => {
+    const html = render(documents("READY"));
+    expect(html).toContain("Changing anything takes your documents back from review.");
+    expect(html).toContain("Press Mark as complete again when you");
+  });
+
+  it("does not show the take-back line while IN_PROGRESS or once VERIFIED", () => {
+    expect(render(documents("IN_PROGRESS"))).not.toContain("takes your documents back");
+    expect(render(documents("VERIFIED"))).not.toContain("takes your documents back");
+  });
+
   it("is read-only once VERIFIED", () => {
     const html = render(documents("VERIFIED"));
     expect(html).toContain("People Ops have verified your documents");
