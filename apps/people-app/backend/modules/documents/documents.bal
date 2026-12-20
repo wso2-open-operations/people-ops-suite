@@ -22,8 +22,6 @@ const string NIC_PATTERN = "^[A-Za-z0-9\\- ]{5,20}$";
 const string PHONE_PATTERN = "^[0-9+\\-()\\s]*[0-9][0-9+\\-()\\s]*$";
 const string DATE_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 
-const int MAX_CONTACTS = 4;
-
 final readonly & string[] TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof"];
 final readonly & string[] GENDERS = ["Male", "Female", "Not Specified"];
 
@@ -119,7 +117,7 @@ public isolated function savedDetailsProblem(PersonalDetails details) returns st
             return problem;
         }
     }
-    return contactsProblem(details.emergencyContacts);
+    return ();
 }
 
 # Checks the details are complete and at least one file is uploaded, before the step is marked complete.
@@ -238,48 +236,6 @@ isolated function isDate(string value) returns boolean {
         return false;
     }
     return time:dateValidate({year, month, day}) is ();
-}
-
-isolated function contactsProblem(EmergencyContact[] contacts) returns string? {
-    if contacts.length() > MAX_CONTACTS {
-        return string `Remove contacts until there are ${MAX_CONTACTS} or fewer to save.`;
-    }
-    foreach EmergencyContact c in contacts {
-        if c.name.trim() == "" || c.relationship.trim() == "" || c.mobile.trim() == "" {
-            return "Fill in every required field (name, relationship, mobile) to save.";
-        }
-    }
-    foreach EmergencyContact c in contacts {
-        if !regexp:isFullMatch(re `${PHONE_PATTERN}`, c.mobile.trim()) {
-            return "Invalid mobile number format";
-        }
-        string telephone = (c.telephone ?: "").trim();
-        int telephoneLength = telephone.length();
-        if telephone != "" && !regexp:isFullMatch(re `${PHONE_PATTERN}`, telephone) {
-            return "Invalid telephone number format";
-        }
-        if c.name.trim().length() > 150 {
-            return "Name must be at most 150 characters";
-        }
-        if c.relationship.trim().length() > 100 {
-            return "Relationship must be at most 100 characters";
-        }
-        if c.mobile.trim().length() > 20 {
-            return "Mobile must be at most 20 characters";
-        }
-        if telephoneLength > 20 {
-            return "Telephone must be at most 20 characters";
-        }
-    }
-    map<true> seen = {};
-    foreach EmergencyContact c in contacts {
-        string mobile = c.mobile.trim();
-        if seen.hasKey(mobile) {
-            return "Each emergency contact needs a different mobile number";
-        }
-        seen[mobile] = true;
-    }
-    return ();
 }
 
 # Read a request body, stopping as soon as it passes the limit, so an oversized body is never held whole. A declared

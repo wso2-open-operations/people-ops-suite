@@ -27,9 +27,6 @@ isolated function complete() returns PersonalDetails => {
     nationality: "Sri Lankan"
 };
 
-isolated function contact(string mobile = "0771234567") returns EmergencyContact =>
-    {name: "John Perera", relationship: "Father", mobile};
-
 @test:Config {}
 isolated function testNothingOpensBeforeTheEmailIsSent() {
     test:assertEquals(statusOf((), ()), NOT_OPEN);
@@ -95,10 +92,13 @@ isolated function testSavedDetailsAreCheckedLikeTheWizard() {
     test:assertTrue(savedDetailsProblem({dob: "1995-02-30"}) is string);
     test:assertTrue(savedDetailsProblem({personalPhone: "abc"}) is string);
     test:assertTrue(savedDetailsProblem({postalCode: "123456789012345678901"}) is string);
-    test:assertTrue(savedDetailsProblem({emergencyContacts: [contact("1"), contact("2"), contact("3"), contact("4"), contact("5")]}) is string);
-    test:assertTrue(savedDetailsProblem({emergencyContacts: [contact(), contact()]}) is string);
-    test:assertTrue(savedDetailsProblem({emergencyContacts: [{name: "", relationship: "Father", mobile: "0771234567"}]}) is string);
-    test:assertEquals(savedDetailsProblem({emergencyContacts: [contact("1"), contact("2")]}), ());
+}
+
+@test:Config {}
+isolated function testPersonalDetailsRefusesEmergencyContacts() {
+    json details = {title: "Mr", emergencyContacts: []};
+    PersonalDetails|error parsed = details.cloneWithType();
+    test:assertTrue(parsed is error);
 }
 
 @test:Config {}

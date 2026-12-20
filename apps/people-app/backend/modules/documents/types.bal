@@ -34,19 +34,6 @@ public const FILE_TYPE_MESSAGE = "Upload a PDF, JPG, PNG, DOCX or XLSX file";
 public const FILE_SIZE_MESSAGE = "Each file can be up to 10 MB";
 public const FILE_COUNT_MESSAGE = "You can upload up to 30 files";
 
-# An emergency contact.
-#
-# + name - Full name
-# + relationship - Relationship to the joiner
-# + mobile - Mobile number
-# + telephone - Telephone number, when there is one
-public type EmergencyContact record {|
-    string name;
-    string relationship;
-    string mobile;
-    string? telephone = ();
-|};
-
 # A new joiner's personal details. A partial save leaves required fields empty.
 #
 # + title - Title, e.g. `Ms`
@@ -65,7 +52,6 @@ public type EmergencyContact record {|
 # + stateOrProvince - State or province
 # + postalCode - Postal code
 # + country - Country
-# + emergencyContacts - Emergency contacts, at most four
 public type PersonalDetails record {|
     string title = "";
     string firstName = "";
@@ -83,7 +69,6 @@ public type PersonalDetails record {|
     string? stateOrProvince = ();
     string? postalCode = ();
     string? country = ();
-    EmergencyContact[] emergencyContacts = [];
 |};
 
 # An uploaded file.
