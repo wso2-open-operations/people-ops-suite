@@ -13,6 +13,7 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+import ballerina/io;
 import ballerina/test;
 
 isolated function complete() returns PersonalDetails => {
@@ -105,4 +106,58 @@ isolated function testUploadTimeIsInUtc() {
     test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 GMT"), "2026-12-20 10:00:00");
     test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 +0530"), "2026-12-20 04:30:00");
     test:assertTrue(uploadedOn("yesterday") is error);
+}
+
+isolated function chunksOf(byte[][] chunks) returns stream<byte[], io:Error?> => chunks.toStream();
+
+@test:Config {}
+isolated function testBodyUnderTheLimitIsReadWhole() returns error? {
+    test:assertEquals(check readUpTo(chunksOf([[1, 2], [3], [4, 5]]), 10), <byte[]>[1, 2, 3, 4, 5]);
+    test:assertEquals(check readUpTo(chunksOf([]), 10), <byte[]>[]);
+}
+
+@test:Config {}
+isolated function testBodyExactlyAtTheLimitIsRead() returns error? {
+    test:assertEquals(check readUpTo(chunksOf([[1, 2], [3], [4, 5]]), 5), <byte[]>[1, 2, 3, 4, 5]);
+}
+
+@test:Config {}
+isolated function testBodyOverTheLimitIsRefusedOnceItPasses() {
+    test:assertTrue(readUpTo(chunksOf([[1, 2], [3], [4, 5, 6]]), 5) is BodyTooLargeError);
+    test:assertTrue(readUpTo(chunksOf([[1, 2, 3, 4, 5, 6]]), 5) is BodyTooLargeError);
+}
+
+@test:Config {}
+isolated function testFileIsDecodedFromBase64() returns error? {
+    byte[] bytes = [0, 1, 127, 128, 200, 255];
+    test:assertEquals(check decodeFile(bytes.toBase64()), bytes);
+}
+
+@test:Config {}
+isolated function testTextThatIsNotBase64IsNotAFile() {
+    byte[]|FileTooLargeError|error result = decodeFile("not base64 !!");
+    test:assertTrue(result is error);
+    test:assertFalse(result is FileTooLargeError);
+}
+
+@test:Config {}
+isolated function testBase64LongerThanTheLimitIsTooLarge() {
+    // Refused on length alone, so the text need not be valid base64.
+    string text = "".padEnd(MAX_FILE_BASE64_LENGTH + 1, "A");
+    test:assertTrue(decodeFile(text) is FileTooLargeError);
+}
+
+@test:Config {}
+isolated function testFileOverTheLimitIsTooLargeAndAtTheLimitIsKept() returns error? {
+    byte[] atLimit = bytesOfLength(MAX_FILE_BYTES);
+    test:assertEquals((check decodeFile(atLimit.toBase64())).length(), MAX_FILE_BYTES);
+    byte[] over = bytesOfLength(MAX_FILE_BYTES + 1);
+    test:assertTrue(over.toBase64().length() <= MAX_FILE_BASE64_LENGTH);
+    test:assertTrue(decodeFile(over.toBase64()) is FileTooLargeError);
+}
+
+isolated function bytesOfLength(int length) returns byte[] {
+    byte[] bytes = [];
+    bytes.setLength(length);
+    return bytes;
 }

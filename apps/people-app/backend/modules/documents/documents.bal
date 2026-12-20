@@ -13,6 +13,8 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+import ballerina/io;
+import ballerina/lang.array;
 import ballerina/lang.regexp;
 import ballerina/time;
 
@@ -278,4 +280,43 @@ isolated function contactsProblem(EmergencyContact[] contacts) returns string? {
         seen[mobile] = true;
     }
     return ();
+}
+
+# Read a request body, stopping as soon as it passes the limit, so an oversized body is never held whole. A declared
+# length can be missing, and the listener's `maxEntityBodySize` does not apply to HTTP/2.
+#
+# + chunks - The body as it arrives
+# + maxBytes - Largest body allowed, in bytes
+# + return - The body; `BodyTooLargeError` once it passes `maxBytes`; any other error if it could not be read
+public isolated function readUpTo(stream<byte[], io:Error?> chunks, int maxBytes) returns byte[]|error {
+    byte[] body = [];
+    while true {
+        record {|byte[] value;|}|io:Error? next = chunks.next();
+        if next !is record {|byte[] value;|} {
+            return next ?: body;
+        }
+        if body.length() + next.value.length() > maxBytes {
+            return error BodyTooLargeError(string `The body is over ${maxBytes} bytes.`);
+        }
+        body.push(...next.value);
+    }
+}
+
+# A file's bytes from the base64 text it was sent as.
+#
+# + text - The file's bytes in standard base64
+# + return - The bytes; `FileTooLargeError` when the file is over `MAX_FILE_BYTES` (the text is checked by its
+# length first, so an oversized one is never decoded); any other error when the text is not base64
+public isolated function decodeFile(string text) returns byte[]|FileTooLargeError|error {
+    if text.length() > MAX_FILE_BASE64_LENGTH {
+        return error FileTooLargeError(FILE_SIZE_MESSAGE);
+    }
+    byte[]|error content = array:fromBase64(text);
+    if content is error {
+        return content;
+    }
+    if content.length() > MAX_FILE_BYTES {
+        return error FileTooLargeError(FILE_SIZE_MESSAGE);
+    }
+    return content;
 }

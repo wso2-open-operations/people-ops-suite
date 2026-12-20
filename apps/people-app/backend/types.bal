@@ -331,9 +331,17 @@ type OnboardingEmailSent record {|
     onboarding:OnboardingEmailView body;
 |};
 
-# A file a candidate uploaded: the multipart part named `file`.
+# What a candidate sends to upload a file: JSON with the file's name and its bytes in base64.
+type CandidateFileUpload record {|
+    # The file's name, as it should be stored
+    string name;
+    # The file's bytes in standard base64
+    string content;
+|};
+
+# A file a candidate uploaded, once its content is decoded.
 type UploadedFile record {|
-    # The file's name, from its Content-Disposition
+    # The file's name, as sent
     string name;
     # The file's bytes
     byte[] content;

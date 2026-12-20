@@ -1473,9 +1473,9 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         return candidateDocumentsOrError(candidateVacancyId);
     }
 
-    # Uploads one of a candidate's files: a PDF, JPG, PNG, DOCX or XLSX of up to 10 MB, in the multipart
-    # part named `file`. Its status goes to in progress before the file is stored, and stays as it was if
-    # storing fails.
+    # Uploads one of a candidate's files: a PDF, JPG, PNG, DOCX or XLSX of up to 10 MB, sent as JSON
+    # with its name and its content in base64. Its status goes to in progress before the file is stored, and
+    # stays as it was if storing fails.
     #
     # + ctx - Request context
     # + candidateVacancyId - ATS application ID of the new joiner

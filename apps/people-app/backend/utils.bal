@@ -24,6 +24,7 @@ import people.storage;
 
 import ballerina/data.csv;
 import ballerina/http;
+import ballerina/io;
 import ballerina/log;
 import ballerina/mime;
 import ballerina/sql;
@@ -1541,52 +1542,51 @@ isolated function withOnboardingEmailStatus(ats:NewJoiner[] newJoiners, map<stri
         documentsStatus: documentsStatus == documents:NOT_OPEN ? () : documentsStatus
     };
 
-# The file in a candidate's upload: the multipart part named `file`, with the name its
-# Content-Disposition gives.
+# The file in a candidate's upload: JSON with the file's name and its bytes in base64. Base64 text rather than raw
+# bytes, because Cloudflare challenges a request body carrying raw binary.
 #
 # + req - The upload request
-# + return - The file; 400 when there is no such part or it can't be read; 413 when it is over the size limit
+# + return - The file; 400 when the body isn't `{name, content}` JSON or the content isn't base64; 413 when the
+# request or the file is over the size limit
 isolated function uploadedFile(http:Request req) returns UploadedFile|http:BadRequest|http:PayloadTooLarge {
-    mime:Entity[]|error parts = req.getBodyParts();
-    if parts is error {
-        return <http:BadRequest>{body: {message: "Send the file as multipart form data"}};
+    http:PayloadTooLarge tooLarge = {body: {message: documents:FILE_SIZE_MESSAGE}};
+    http:BadRequest unreadable = {body: {message: "The file could not be read"}};
+    string|http:HeaderNotFoundError declared = req.getHeader("content-length");
+    if declared is string {
+        int|error length = int:fromString(declared.trim());
+        if length is int && length > MAX_REQUEST_BYTES {
+            return tooLarge;
+        }
     }
-    foreach mime:Entity part in parts {
-        string|mime:HeaderNotFoundError header = part.getHeader(mime:CONTENT_DISPOSITION);
-        if header is mime:HeaderNotFoundError {
-            continue;
-        }
-        mime:ContentDisposition disposition = mime:getContentDispositionObject(header);
-        if disposition.name != "file" {
-            continue;
-        }
-        byte[]|error content = part.getByteArray();
-        if content is error {
-            return <http:BadRequest>{body: {message: "Failed to read the uploaded file"}};
-        }
-        if content.length() > documents:MAX_FILE_BYTES {
-            return <http:PayloadTooLarge>{body: {message: documents:FILE_SIZE_MESSAGE}};
-        }
-        return {name: utf8FileName(disposition.fileName), content};
+    stream<byte[], io:Error?>|error chunks = req.getByteStream();
+    if chunks is error {
+        return unreadable;
     }
-    return <http:BadRequest>{body: {message: "Missing 'file' field in multipart form data"}};
+    byte[]|error body = documents:readUpTo(chunks, MAX_REQUEST_BYTES);
+    if body is error {
+        return body is documents:BodyTooLargeError ? tooLarge : unreadable;
+    }
+    CandidateFileUpload|error upload = parseFileUpload(body);
+    if upload is error {
+        return <http:BadRequest>{body: {message: "Send the file as JSON with its name and its content in base64"}};
+    }
+    byte[]|documents:FileTooLargeError|error content = documents:decodeFile(upload.content);
+    if content is documents:FileTooLargeError {
+        return tooLarge;
+    }
+    if content is error {
+        return unreadable;
+    }
+    return {name: upload.name, content};
 }
 
-# A multipart file name as the browser wrote it. Browsers write the name's UTF-8 bytes, and the
-# multipart parser reads each byte as a character of its own, so "é" arrives as "Ã©".
+# A candidate's upload body as `{name, content}`.
 #
-# + name - The file name as parsed
-# + return - The name read as UTF-8, or as parsed when it isn't UTF-8
-isolated function utf8FileName(string name) returns string {
-    byte[] bytes = [];
-    foreach int codePoint in name.toCodePointInts() {
-        if codePoint > 255 {
-            return name;
-        }
-        bytes.push(<byte>codePoint);
-    }
-    string|error decoded = string:fromBytes(bytes);
-    return decoded is string ? decoded : name;
+# + body - The request body
+# + return - The upload; an error when the body isn't UTF-8 JSON of exactly that shape
+isolated function parseFileUpload(byte[] body) returns CandidateFileUpload|error {
+    string text = check string:fromBytes(body);
+    return (check text.fromJsonString()).fromJsonWithType();
 }
 
 # The new joiner a candidate's request is about, when the email they signed in with is the one on the

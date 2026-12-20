@@ -23,6 +23,8 @@ public const VERIFIED = "VERIFIED";
 
 # The largest file, and the most files, a new joiner can upload.
 public const MAX_FILE_BYTES = 10485760;
+# The base64 of the largest file: 4 characters for each 3 bytes, rounded up.
+public const MAX_FILE_BASE64_LENGTH = 13981016;
 public const MAX_FILES = 30;
 
 public const VERIFIED_MESSAGE = "These documents have been verified and can't be changed";
@@ -117,3 +119,9 @@ public type NewJoinerDocuments record {|
     string? verifiedOn;
     string? recruiter;
 |};
+
+# A file that is over `MAX_FILE_BYTES`, told apart from one that is not base64 at all.
+public type FileTooLargeError distinct error;
+
+# A request body that is over the limit it was read against, told apart from a stream that failed.
+public type BodyTooLargeError distinct error;
