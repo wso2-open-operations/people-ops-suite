@@ -1716,6 +1716,168 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         return <http:Ok>{body: preview};
     }
 
+    # One of an onboarding email template's files.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because a
+    # single path parameter is decoded twice
+    # + return - The file; 404 when there is no such template, the name can't be a file's or there is no such file
+    resource function get onboarding\-email\-templates/[int id]/files/[string... path](http:RequestContext ctx)
+        returns http:Response|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read an onboarding email template's file", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        string customError = "Error getting the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        storage:StoredFile[]|error stored = storage:listFiles(row.documentLink);
+        if stored is error {
+            log:printError(customError, stored, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        // Only a file the list shows is read, so a missing file is a 404 and not a storage error.
+        if stored.filter(file => file.name == name).length() == 0 {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        byte[]|error content = storage:readFile(row.documentLink + name);
+        if content is error {
+            log:printError(customError, content, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return fileResponse(content, name);
+    }
+
+    # Adds a file to an onboarding email template, always inside the template's own folder.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + req - The upload, as JSON with the file's name and its content in base64
+    # + replace - Replace a file with the same name, rather than refusing it
+    # + return - The template's files; 400 for a bad file or one that takes the template over 20 MB; 404 when
+    # there is no such template; 409 when the name exists; or 413 when the file is over 10 MB
+    resource function put onboarding\-email\-templates/[int id]/files(http:RequestContext ctx, http:Request req,
+            boolean replace = false)
+        returns onboarding:TemplateFile[]|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:PayloadTooLarge|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to add a file to an onboarding email template", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        UploadedFile|http:BadRequest|http:PayloadTooLarge uploaded = uploadedFile(req);
+        if uploaded !is UploadedFile {
+            return uploaded;
+        }
+        UploadedFile file = uploaded;
+        string? nameProblem = storage:documentNameProblem(file.name);
+        if nameProblem is string {
+            return <http:BadRequest>{body: {message: nameProblem}};
+        }
+        string? contentType = documents:fileTypeOf(file.content, file.name);
+        if contentType is () {
+            return <http:BadRequest>{body: {message: documents:FILE_TYPE_MESSAGE}};
+        }
+        string customError = "Error saving the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        storage:StoredFile[]|error existing = storage:listFiles(row.documentLink);
+        if existing is error {
+            log:printError(customError, existing, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        onboarding:UploadProblem? problem = onboarding:uploadProblem(existing, file.name, file.content.length(), replace);
+        if problem is onboarding:UploadProblem {
+            if problem.kind == "EXISTS" {
+                return <http:Conflict>{body: {message: problem.message}};
+            }
+            return <http:BadRequest>{body: {message: problem.message}};
+        }
+        error? written = storage:writeTemplateFile(row.documentLink, file.name, file.content, contentType);
+        if written is error {
+            log:printError(customError, written, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        storage:StoredFile[]|error changed = storage:listFiles(row.documentLink);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template file saved", templateId = id, invokerEmail = userInfo.email);
+        return onboarding:templateFiles(changed);
+    }
+
+    # Deletes one of an onboarding email template's files. A file that is already gone counts as deleted.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because a
+    # single path parameter is decoded twice
+    # + return - The template's files; or 404 when there is no such template or the name can't be a file's
+    resource function delete onboarding\-email\-templates/[int id]/files/[string... path](http:RequestContext ctx)
+        returns onboarding:TemplateFile[]|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to delete an onboarding email template's file", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        string customError = "Error deleting the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        error? deleted = storage:deleteTemplateFile(row.documentLink, name);
+        if deleted is error {
+            log:printError(customError, deleted, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        storage:StoredFile[]|error changed = storage:listFiles(row.documentLink);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template file deleted", templateId = id, invokerEmail = userInfo.email);
+        return onboarding:templateFiles(changed);
+    }
+
     # A candidate's documents step, for the Careers app: where it stands, their saved personal details
     # and their uploaded files. Before the onboarding email is sent, only its status.
     #
@@ -2020,15 +2182,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             log:printError(customError, content, candidateVacancyId = candidateVacancyId);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        string? contentType = documents:fileTypeOf(content, name);
-        boolean inline = contentType == "application/pdf" || contentType == "image/jpeg" || contentType == "image/png";
-        http:Response response = new;
-        response.setBinaryPayload(content, contentType ?: "application/octet-stream");
-        response.setHeader("X-Content-Type-Options", "nosniff");
-        response.setHeader("Cache-Control", "no-store, private");
-        response.setHeader("Content-Disposition",
-                string `${inline ? "inline" : "attachment"}; filename*=UTF-8''${headerEncodedName(name)}`);
-        return response;
+        return fileResponse(content, name);
     }
 
     # Verifies a new joiner's documents, once they are marked complete.

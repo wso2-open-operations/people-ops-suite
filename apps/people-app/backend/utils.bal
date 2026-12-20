@@ -1815,6 +1815,24 @@ isolated function changedNewJoinerDocuments(int candidateVacancyId)
     return found;
 }
 
+# A stored file as an HTTP response. Shown in the browser only for the types that are safe to, and
+# kept out of shared caches and the browser's history.
+#
+# + content - The file's bytes
+# + name - The file's name
+# + return - The response
+isolated function fileResponse(byte[] content, string name) returns http:Response {
+    string? contentType = documents:fileTypeOf(content, name);
+    boolean inline = contentType == "application/pdf" || contentType == "image/jpeg" || contentType == "image/png";
+    http:Response response = new;
+    response.setBinaryPayload(content, contentType ?: "application/octet-stream");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Cache-Control", "no-store, private");
+    response.setHeader("Content-Disposition",
+            string `${inline ? "inline" : "attachment"}; filename*=UTF-8''${headerEncodedName(name)}`);
+    return response;
+}
+
 # An onboarding email template with the files in its folder, as opened for editing.
 #
 # + id - Template ID
