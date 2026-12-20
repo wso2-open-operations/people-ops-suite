@@ -1291,18 +1291,17 @@ isolated function newJoinerAndTemplate(int candidateVacancyId)
     return [joiner, template];
 }
 
-# Check the caller may work on a new joiner: an admin may on any, a recruiter on those whose
-# template names them.
+# Check the caller may work on a new joiner. The application must be a current new joiner, for
+# everyone; then an admin may work on it, and a recruiter on those whose template names them.
 #
 # + caller - The caller
 # + candidateVacancyId - ATS application ID of the new joiner
 # + return - () when the caller may, otherwise 403, 404 when the application isn't a new joiner, or 500
 isolated function newJoinerAccess(authorization:CustomJwtPayload caller, int candidateVacancyId)
         returns ()|http:Forbidden|http:NotFound|http:InternalServerError {
-    if authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], caller.groups) {
-        return;
-    }
-    if !authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], caller.groups) {
+    boolean isAdmin = authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], caller.groups);
+    if !isAdmin
+            && !authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], caller.groups) {
         log:printWarn("User is not authorized to work on new joiners", invokerEmail = caller.email);
         return <http:Forbidden>{body: {message: "You are not authorized to work on new joiners"}};
     }
@@ -1310,6 +1309,9 @@ isolated function newJoinerAccess(authorization:CustomJwtPayload caller, int can
         newJoinerAndTemplate(candidateVacancyId);
     if found !is [ats:NewJoiner, database:OnboardingEmailTemplate?] {
         return found;
+    }
+    if isAdmin {
+        return;
     }
     database:OnboardingEmailTemplate? template = found[1];
     if !onboarding:canHandle(false, true, caller.email, template?.recruiter) {
