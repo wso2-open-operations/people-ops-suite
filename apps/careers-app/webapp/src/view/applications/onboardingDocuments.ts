@@ -17,7 +17,6 @@ import axios from "axios";
 import type {
   DocumentFile,
   DocumentsStep,
-  EmergencyContact,
   OnboardingDocuments,
   PersonalDetails,
 } from "@/types/types";
@@ -27,7 +26,6 @@ export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_FILES = 30;
 export const ACCEPTED_FILES = ".pdf,.jpg,.jpeg,.png,.docx,.xlsx";
 
-export const MAX_CONTACTS = 4;
 export const TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof"];
 export const GENDERS = ["Male", "Female", "Not Specified"];
 const NIC_PATTERN = /^[A-Za-z0-9\- ]{5,20}$/;
@@ -55,31 +53,6 @@ function isDate(value: string): boolean {
   return (
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
-}
-
-// The first problem with the emergency contacts, as the backend words it, or null.
-function contactsProblem(contacts: EmergencyContact[]): string | null {
-  if (contacts.length > MAX_CONTACTS) {
-    return `Remove contacts until there are ${MAX_CONTACTS} or fewer to save.`;
-  }
-  if (contacts.some((c) => !c.name.trim() || !c.relationship.trim() || !c.mobile.trim())) {
-    return "Fill in every required field (name, relationship, mobile) to save.";
-  }
-  for (const c of contacts) {
-    const mobile = c.mobile.trim();
-    const telephone = (c.telephone ?? "").trim();
-    if (!PHONE_PATTERN.test(mobile)) return "Invalid mobile number format";
-    if (telephone && !PHONE_PATTERN.test(telephone)) return "Invalid telephone number format";
-    if (lengthOf(c.name.trim()) > 150) return "Name must be at most 150 characters";
-    if (lengthOf(c.relationship.trim()) > 100) return "Relationship must be at most 100 characters";
-    if (lengthOf(mobile) > 20) return "Mobile must be at most 20 characters";
-    if (lengthOf(telephone) > 20) return "Telephone must be at most 20 characters";
-  }
-  const mobiles = contacts.map((c) => c.mobile.trim());
-  if (new Set(mobiles).size !== mobiles.length) {
-    return "Each emergency contact needs a different mobile number";
-  }
-  return null;
 }
 
 const REQUIRED_FIELDS = (
@@ -145,7 +118,6 @@ export function draftDetailsProblems(d: PersonalDetails): Problems {
   for (const [field, label, value, max] of optional)
     flag(field, tooLong(label, (value ?? "").trim(), max));
 
-  flag("emergencyContacts", contactsProblem(d.emergencyContacts));
   return problems;
 }
 

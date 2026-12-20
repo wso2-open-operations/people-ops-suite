@@ -47,7 +47,6 @@ const details: PersonalDetails = {
   stateOrProvince: null,
   postalCode: null,
   country: null,
-  emergencyContacts: [],
 };
 
 const documents = (
@@ -103,7 +102,7 @@ describe("DocumentsSection", () => {
     "shows the form, the files and Mark as complete when %s",
     (status) => {
       const html = render(documents(status));
-      expect(html).toContain("Emergency contacts");
+      expect(html).not.toContain("Emergency contacts");
       expect(html).toContain("passport.pdf");
       expect(html).toContain("Upload files");
       expect(html).toContain("Mark as complete");
@@ -156,7 +155,7 @@ describe("DocumentsSection", () => {
   it("keeps the form on screen while the documents are refreshed", () => {
     // A refresh after a 409 leaves the current documents in place; only a failed load (null) shows Try again.
     const html = render(documents("IN_PROGRESS"));
-    expect(html).toContain("Emergency contacts");
+    expect(html).not.toContain("Emergency contacts");
     expect(html).not.toContain("MuiSkeleton");
     expect(html).not.toContain("Try again");
   });

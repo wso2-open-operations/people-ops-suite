@@ -53,7 +53,6 @@ const complete = (overrides: Partial<PersonalDetails> = {}): PersonalDetails => 
   stateOrProvince: null,
   postalCode: null,
   country: null,
-  emergencyContacts: [],
   ...overrides,
 });
 
@@ -122,17 +121,6 @@ describe("personalDetailsProblems", () => {
       complete({ dob: "2026-02-30", title: "Sir", personalPhone: "abc" }),
     );
     expect(Object.keys(problems).sort()).toEqual(["dob", "personalPhone", "title"]);
-  });
-
-  it("flags emergency contacts that are incomplete or share a mobile", () => {
-    const contact = { name: "John Doe", relationship: "Father", mobile: "0771234567" };
-    expect(
-      personalDetailsProblems(complete({ emergencyContacts: [{ ...contact, mobile: "" }] })),
-    ).toHaveProperty("emergencyContacts");
-    expect(
-      personalDetailsProblems(complete({ emergencyContacts: [contact, { ...contact }] })),
-    ).toHaveProperty("emergencyContacts");
-    expect(personalDetailsProblems(complete({ emergencyContacts: [contact] }))).toEqual({});
   });
 });
 

@@ -95,14 +95,6 @@ export interface OfferLetter {
 // Where a new joiner's documents step stands.
 export type DocumentsStep = "NOT_OPEN" | "NOT_STARTED" | "IN_PROGRESS" | "READY" | "VERIFIED";
 
-// A person to call in an emergency.
-export interface EmergencyContact {
-  name: string;
-  relationship: string;
-  mobile: string;
-  telephone?: string | null;
-}
-
 // The personal details a new joiner fills in after accepting an offer. A saved draft may leave a required text empty.
 export interface PersonalDetails {
   title: string;
@@ -123,7 +115,6 @@ export interface PersonalDetails {
   stateOrProvince: string | null;
   postalCode: string | null;
   country: string | null;
-  emergencyContacts: EmergencyContact[];
 }
 
 // A file the new joiner uploaded.

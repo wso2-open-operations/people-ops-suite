@@ -13,30 +13,11 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { Box, Button } from "@wso2/oxygen-ui";
-import { Plus } from "@wso2/oxygen-ui-icons-react";
+import { Box } from "@wso2/oxygen-ui";
 
-import type { EmergencyContact, PersonalDetails } from "@/types/types";
-import { fullRowSx, pillButtonSx } from "@utils/styles";
-import {
-  ListItem,
-  Section,
-  SelectInput,
-  TextInput,
-} from "@view/applications/components/FormInputs";
-import {
-  GENDERS,
-  MAX_CONTACTS,
-  type Problems,
-  TITLES,
-} from "@view/applications/onboardingDocuments";
-
-const emptyContact = (): EmergencyContact => ({
-  name: "",
-  relationship: "",
-  mobile: "",
-  telephone: "",
-});
+import type { PersonalDetails } from "@/types/types";
+import { Section, SelectInput, TextInput } from "@view/applications/components/FormInputs";
+import { GENDERS, type Problems, TITLES } from "@view/applications/onboardingDocuments";
 
 interface PersonalDetailsFormProps {
   details: PersonalDetails;
@@ -46,7 +27,7 @@ interface PersonalDetailsFormProps {
   disabled: boolean;
 }
 
-// The personal details a new joiner fills in, in five groups. A * marks what is required to mark the documents complete.
+// The personal details a new joiner fills in, in four groups. A * marks what is required to mark the documents complete.
 const PersonalDetailsForm = ({ details, onChange, errors, disabled }: PersonalDetailsFormProps) => {
   const update = (patch: Partial<PersonalDetails>) => onChange({ ...details, ...patch });
   const text = (
@@ -84,12 +65,6 @@ const PersonalDetailsForm = ({ details, onChange, errors, disabled }: PersonalDe
       disabled,
       required: true,
     }) as const;
-  const setContact = (index: number, patch: Partial<EmergencyContact>) =>
-    update({
-      emergencyContacts: details.emergencyContacts.map((c, at) =>
-        at === index ? { ...c, ...patch } : c,
-      ),
-    });
 
   return (
     <Box>
@@ -119,78 +94,6 @@ const PersonalDetailsForm = ({ details, onChange, errors, disabled }: PersonalDe
         <TextInput label="State or province" span={4} {...text("stateOrProvince")} />
         <TextInput label="Postal code" span={4} {...text("postalCode")} />
         <TextInput label="Country" span={4} {...text("country")} />
-      </Section>
-
-      <Section
-        title="Emergency contacts"
-        note={`Up to ${MAX_CONTACTS} people we can call in an emergency. Each needs a different mobile number.`}
-      >
-        {details.emergencyContacts.map((contact, index) => (
-          // The contacts have no id, and the inputs below are controlled, so the position is the key.
-          <ListItem
-            key={index}
-            title={`Contact ${index + 1}`}
-            canRemove
-            disabled={disabled}
-            onRemove={() =>
-              update({
-                emergencyContacts: details.emergencyContacts.filter((_, at) => at !== index),
-              })
-            }
-          >
-            <TextInput
-              label="Name"
-              required
-              span={6}
-              value={contact.name}
-              onChange={(v) => setContact(index, { name: v })}
-              disabled={disabled}
-            />
-            <TextInput
-              label="Relationship"
-              required
-              span={6}
-              value={contact.relationship}
-              onChange={(v) => setContact(index, { relationship: v })}
-              disabled={disabled}
-            />
-            <TextInput
-              label="Mobile"
-              required
-              span={6}
-              value={contact.mobile}
-              onChange={(v) => setContact(index, { mobile: v })}
-              disabled={disabled}
-            />
-            <TextInput
-              label="Telephone"
-              span={6}
-              value={contact.telephone ?? ""}
-              onChange={(v) => setContact(index, { telephone: v })}
-              disabled={disabled}
-            />
-          </ListItem>
-        ))}
-        {errors.emergencyContacts && (
-          <Box sx={{ ...fullRowSx, color: "error.main", fontSize: "0.8rem" }}>
-            {errors.emergencyContacts}
-          </Box>
-        )}
-        {details.emergencyContacts.length < MAX_CONTACTS && (
-          <Box sx={fullRowSx}>
-            <Button
-              variant="outlined"
-              startIcon={<Plus size={16} />}
-              disabled={disabled}
-              onClick={() =>
-                update({ emergencyContacts: [...details.emergencyContacts, emptyContact()] })
-              }
-              sx={{ ...pillButtonSx, px: 2.5 }}
-            >
-              Add a contact
-            </Button>
-          </Box>
-        )}
       </Section>
     </Box>
   );

@@ -61,7 +61,6 @@ const emptyDetails = (firstName: string, lastName: string): PersonalDetails => (
   stateOrProvince: null,
   postalCode: null,
   country: null,
-  emergencyContacts: [],
 });
 
 // Why Mark as complete is not available yet, or null when it is.

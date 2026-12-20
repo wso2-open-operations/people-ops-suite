@@ -138,7 +138,7 @@ describe("the onboarding documents", () => {
   });
 
   it("saves the personal details as a JSON body", async () => {
-    const details = { title: "Ms", emergencyContacts: [] } as never;
+    const details = { title: "Ms" } as never;
     await savePersonalDetails("a1", details);
     expect(sent()).toMatchObject({
       method: "put",
