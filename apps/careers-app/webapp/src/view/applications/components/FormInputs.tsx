@@ -14,9 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 import { Box, Button, MenuItem, Stack, TextField, Typography } from "@wso2/oxygen-ui";
-import { ChevronDown, ChevronUp, Trash2 } from "@wso2/oxygen-ui-icons-react";
-
-import { fullRowSx } from "@utils/styles";
+import { ChevronDown, ChevronUp } from "@wso2/oxygen-ui-icons-react";
 
 interface FieldProps {
   // How many of the 12 parts of a row it takes on a wide screen; half a row when not given.
@@ -219,46 +217,5 @@ export const Section = ({ title, note, fold, children }: SectionProps) => (
         {children}
       </Box>
     )}
-  </Box>
-);
-
-// A person in a list, with a title and a button to remove them.
-export const ListItem = ({
-  title,
-  onRemove,
-  canRemove,
-  disabled,
-  children,
-}: {
-  title: string;
-  onRemove: () => void;
-  canRemove: boolean;
-  disabled: boolean;
-  children: React.ReactNode;
-}) => (
-  <Box
-    sx={{ ...fullRowSx, p: 2, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
-  >
-    <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
-      <Typography fontWeight={600} fontSize="0.9rem" color="text.primary">
-        {title}
-      </Typography>
-      {canRemove && (
-        <Button
-          size="small"
-          startIcon={<Trash2 size={14} />}
-          onClick={onRemove}
-          disabled={disabled}
-          sx={{ fontWeight: 600 }}
-        >
-          Remove
-        </Button>
-      )}
-    </Stack>
-    <Box
-      sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(12, 1fr)" }, gap: 2.5 }}
-    >
-      {children}
-    </Box>
   </Box>
 );
