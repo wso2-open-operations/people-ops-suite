@@ -84,3 +84,12 @@ isolated function acceptedOffersQuery() returns sql:ParameterizedQuery => `
                 WHERE latest.candidate_vacancy_id = cv.candidate_vacancy_id)
         WHERE cv.candidate_vacancy_status = ${APPLICATION_HIRED}
             AND o.offer_status = ${OFFER_ACCEPTED}`;
+
+# List the employment types job requisitions use.
+#
+# + return - Parameterized query returning each type once, blanks left out
+isolated function getRequisitionEmploymentTypesQuery() returns sql:ParameterizedQuery => `
+    SELECT DISTINCT jr_employment_type
+    FROM hris_job_requisition
+    WHERE jr_employment_type IS NOT NULL AND TRIM(jr_employment_type) <> ''
+    ORDER BY jr_employment_type`;

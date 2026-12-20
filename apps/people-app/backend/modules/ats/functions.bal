@@ -72,3 +72,13 @@ isolated function isCalendarDate(string date) returns boolean {
     }
     return string `${civil.year}-${civil.month.toString().padStart(2, "0")}-${civil.day.toString().padStart(2, "0")}` == date;
 }
+
+# List the employment types job requisitions use.
+#
+# + return - Each type once, sorted, blanks left out, or an error
+public isolated function getRequisitionEmploymentTypes() returns string[]|error {
+    stream<record {|string jr_employment_type;|}, error?> rows =
+        atsDbClient->query(getRequisitionEmploymentTypesQuery());
+    return from record {|string jr_employment_type;|} row in rows
+        select row.jr_employment_type;
+}

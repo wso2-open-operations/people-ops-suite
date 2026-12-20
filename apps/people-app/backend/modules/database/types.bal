@@ -1825,6 +1825,69 @@ public type OnboardingEmailTemplate record {|
     string? recruiter;
 |};
 
+# A template with the same country and employment type already exists.
+public type DuplicateOnboardingEmailTemplateError distinct error;
+
+# What an admin edits on an onboarding email template.
+public type OnboardingEmailTemplateFields record {|
+    # Subject line, with placeholders such as <!-- [FIRST_NAME] -->
+    string subject;
+    # HTML body, with placeholders such as <!-- [FIRST_NAME] -->
+    string template;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+|};
+
+# An onboarding email template as listed, without its body.
+public type OnboardingEmailTemplateSummary record {|
+    # Template ID
+    int id;
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Subject line
+    string subject;
+    # Folder in the blob container whose files are attached, for example "LK/Internship/"
+    string documentLink;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+    # Email of the admin who last changed it
+    string updatedBy;
+    # When it was last changed, to the second
+    string updatedOn;
+|};
+
+# An onboarding email template as opened for editing.
+public type OnboardingEmailTemplateRow record {|
+    # Template ID
+    int id;
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Subject line
+    string subject;
+    # HTML body
+    string template;
+    # Folder in the blob container whose files are attached, for example "LK/Internship/"
+    string documentLink;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+    # Email of the admin who last changed it
+    string updatedBy;
+    # When it was last changed, to the second
+    string updatedOn;
+    # Opaque change marker, kept to the microsecond; send it back to update or delete
+    string version;
+|};
+
 # The onboarding email kept for one new joiner in `recruit`.
 public type RecruitOnboardingEmail record {|
     # What is saved: a draft's subject, body and cc, or the email as sent; () when nothing is

@@ -3488,6 +3488,104 @@ isolated function getOnboardingEmailRecruitersQuery() returns sql:ParameterizedQ
      FROM onboarding_email_templates
      WHERE recruiter IS NOT NULL`;
 
+# List the onboarding email templates without their bodies.
+#
+# + return - Parameterized query returning one summary per template
+isolated function getOnboardingEmailTemplatesQuery() returns sql:ParameterizedQuery =>
+    `SELECT
+        id,
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        subject,
+        document_link AS documentLink,
+        cc,
+        recruiter,
+        updated_by AS updatedBy,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s') AS updatedOn
+     FROM onboarding_email_templates
+     ORDER BY country_code, employment_type`;
+
+# Fetch one onboarding email template, with its body and change marker.
+#
+# + id - Template ID
+# + return - Parameterized query returning the template
+isolated function getOnboardingEmailTemplateByIdQuery(int id) returns sql:ParameterizedQuery =>
+    `SELECT
+        id,
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        subject,
+        template,
+        document_link AS documentLink,
+        cc,
+        recruiter,
+        updated_by AS updatedBy,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s') AS updatedOn,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') AS version
+     FROM onboarding_email_templates
+     WHERE id = ${id}`;
+
+# Add an onboarding email template.
+#
+# + countryCode - Offer country code
+# + employmentType - Employment type
+# + documentLink - Folder in the blob container
+# + fields - Subject, body, cc and recruiter
+# + createdBy - Email of the admin adding it
+# + return - Insert query
+isolated function addOnboardingEmailTemplateQuery(string countryCode, string employmentType, string documentLink,
+        OnboardingEmailTemplateFields fields, string createdBy) returns sql:ParameterizedQuery =>
+    `INSERT INTO onboarding_email_templates
+        (country_code, employment_type, subject, template, document_link, cc, recruiter, created_by, updated_by)
+     VALUES (${countryCode}, ${employmentType}, ${fields.subject}, ${fields.template}, ${documentLink},
+        ${fields.cc}, ${fields.recruiter}, ${createdBy}, ${createdBy})`;
+
+# Change an onboarding email template, if nobody has changed it since `version`.
+#
+# `updated_on` is set explicitly so a save with no changes still moves the version and counts
+# as a changed row.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + fields - Subject, body, cc and recruiter
+# + updatedBy - Email of the admin saving it
+# + return - Update query
+isolated function updateOnboardingEmailTemplateQuery(int id, string version, OnboardingEmailTemplateFields fields,
+        string updatedBy) returns sql:ParameterizedQuery =>
+    `UPDATE onboarding_email_templates
+     SET subject = ${fields.subject},
+        template = ${fields.template},
+        cc = ${fields.cc},
+        recruiter = ${fields.recruiter},
+        updated_by = ${updatedBy},
+        updated_on = CURRENT_TIMESTAMP(6)
+     WHERE id = ${id} AND updated_on = ${version}`;
+
+# Delete an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + return - Delete query
+isolated function deleteOnboardingEmailTemplateQuery(int id, string version) returns sql:ParameterizedQuery =>
+    `DELETE FROM onboarding_email_templates
+     WHERE id = ${id} AND updated_on = ${version}`;
+
+# Count the templates that use a blob folder.
+#
+# + documentLink - Folder in the blob container
+# + return - Parameterized query returning the count
+isolated function countOnboardingEmailTemplatesInFolderQuery(string documentLink) returns sql:ParameterizedQuery =>
+    `SELECT COUNT(*) FROM onboarding_email_templates WHERE document_link = ${documentLink}`;
+
+# List the country codes of the active hiring locations.
+#
+# + return - Parameterized query returning each code once
+isolated function getHiringLocationCountryCodesQuery() returns sql:ParameterizedQuery =>
+    `SELECT DISTINCT country_code
+     FROM companies_allowed_locations
+     WHERE is_active = 1 AND country_code IS NOT NULL AND country_code <> ''
+     ORDER BY country_code`;
+
 # The onboarding email kept for one new joiner.
 #
 # + candidateVacancyId - ATS application ID of the new joiner

@@ -2149,6 +2149,89 @@ public isolated function getOnboardingEmailRecruiters() returns map<string>|erro
     return recruiters;
 }
 
+# List the onboarding email templates, without their bodies.
+#
+# + return - The templates ordered by country then employment type, or an error
+public isolated function getOnboardingEmailTemplates() returns OnboardingEmailTemplateSummary[]|error {
+    stream<OnboardingEmailTemplateSummary, sql:Error?> rows =
+        databaseClient->query(getOnboardingEmailTemplatesQuery());
+    return from OnboardingEmailTemplateSummary row in rows
+        select row;
+}
+
+# Get one onboarding email template by ID.
+#
+# + id - Template ID
+# + return - The template, () when there is none, or an error
+public isolated function getOnboardingEmailTemplateById(int id) returns OnboardingEmailTemplateRow|error? {
+    OnboardingEmailTemplateRow|error row = databaseClient->queryRow(getOnboardingEmailTemplateByIdQuery(id));
+    return row is sql:NoRowsError ? () : row;
+}
+
+# Add an onboarding email template.
+#
+# + countryCode - Offer country code
+# + employmentType - Employment type
+# + documentLink - Folder in the blob container
+# + fields - Subject, body, cc and recruiter
+# + createdBy - Email of the admin adding it
+# + return - ID of the new template, DuplicateOnboardingEmailTemplateError when the pair exists, or an error
+public isolated function addOnboardingEmailTemplate(string countryCode, string employmentType, string documentLink,
+        OnboardingEmailTemplateFields fields, string createdBy) returns int|error {
+    sql:ExecutionResult|error result = databaseClient->execute(
+        addOnboardingEmailTemplateQuery(countryCode, employmentType, documentLink, fields, createdBy));
+    if result is sql:DatabaseError && result.detail().errorCode == MYSQL_DUPLICATE_ENTRY_ERROR_CODE {
+        return error DuplicateOnboardingEmailTemplateError(
+            "An onboarding email for this country and employment type already exists.");
+    }
+    if result is error {
+        return result;
+    }
+    return check result.lastInsertId.ensureType(int);
+}
+
+# Change an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + fields - Subject, body, cc and recruiter
+# + updatedBy - Email of the admin saving it
+# + return - True when the row changed, false when it is gone or was changed by someone else, or an error
+public isolated function updateOnboardingEmailTemplate(int id, string version, OnboardingEmailTemplateFields fields,
+        string updatedBy) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(
+        updateOnboardingEmailTemplateQuery(id, version, fields, updatedBy));
+    return result.affectedRowCount > 0;
+}
+
+# Delete an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + return - True when the row was deleted, false when it is gone or was changed, or an error
+public isolated function deleteOnboardingEmailTemplate(int id, string version) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteOnboardingEmailTemplateQuery(id, version));
+    return result.affectedRowCount > 0;
+}
+
+# Count the templates that use a blob folder.
+#
+# + documentLink - Folder in the blob container
+# + return - The number of templates, or an error
+public isolated function countOnboardingEmailTemplatesInFolder(string documentLink) returns int|error {
+    return databaseClient->queryRow(countOnboardingEmailTemplatesInFolderQuery(documentLink));
+}
+
+# List the country codes of the active hiring locations.
+#
+# + return - Each code once, sorted, or an error
+public isolated function getHiringLocationCountryCodes() returns string[]|error {
+    stream<record {|string country_code;|}, sql:Error?> rows =
+        databaseClient->query(getHiringLocationCountryCodesQuery());
+    return from record {|string country_code;|} row in rows
+        select row.country_code;
+}
+
 # Read the onboarding email kept for one new joiner.
 #
 # + candidateVacancyId - ATS application ID of the new joiner
