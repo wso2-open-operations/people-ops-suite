@@ -1222,7 +1222,13 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             log:printError(customError, documentsStatuses);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        return withOnboardingEmailStatus(newJoiners, statuses, documentsStatuses);
+        // Country names are only for display: without them the list still shows each country's code.
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printWarn("Error getting hiring country names for new joiners", 'error = countries);
+        }
+        return withOnboardingEmailStatus(newJoiners, statuses, documentsStatuses,
+                countries is error ? {} : onboarding:countryNames(countries));
     }
 
     # A new joiner's onboarding email: what was sent once it is sent, otherwise HR's draft, otherwise

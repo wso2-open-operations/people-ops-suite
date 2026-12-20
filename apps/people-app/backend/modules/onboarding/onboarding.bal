@@ -79,6 +79,31 @@ public isolated function documentsLink(string careersUrl, int candidateVacancyId
     return string `${base}/applications/${candidateVacancyId}#documents`;
 }
 
+# Each hiring country's name by its code, from the active hiring locations. A country with a blank name is left out.
+#
+# + countries - The hiring countries
+# + return - The names, keyed by upper-case code
+public isolated function countryNames(database:HiringCountry[] countries) returns map<string> {
+    map<string> names = {};
+    foreach database:HiringCountry country in countries {
+        string name = country.name.trim();
+        if name != "" {
+            names[country.code.trim().toUpperAscii()] = name;
+        }
+    }
+    return names;
+}
+
+# The name of a new joiner's offer country, for showing it as "Sri Lanka (LK)".
+#
+# + joiner - The new joiner
+# + names - Hiring country names by code, from `countryNames`
+# + return - The name, or () when the offer has no country or no active hiring location has its code
+public isolated function offerCountryName(ats:NewJoiner joiner, map<string> names) returns string? {
+    string? code = joiner.offerCountry;
+    return code is () ? () : names[code.trim().toUpperAscii()];
+}
+
 # Why a new joiner has no onboarding email, for the People Ops screen.
 #
 # + countryCode - The offer's country, or () when it has none

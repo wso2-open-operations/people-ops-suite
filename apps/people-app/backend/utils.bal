@@ -1530,16 +1530,18 @@ isolated function sentButNotRecorded(int candidateVacancyId, error err) returns 
 # + newJoiners - New joiners from the ATS
 # + statuses - Saved onboarding email statuses by ATS application ID
 # + documentsStatuses - Saved documents statuses by ATS application ID
-# + return - The new joiners in the same order, each with their email status (() when nothing is saved)
+# + countryNames - Hiring country names by code, from `onboarding:countryNames`
+# + return - The new joiners in the same order, each with their offer country's name, their email status (() when nothing is saved)
 # and documents status (() until the email is sent)
 isolated function withOnboardingEmailStatus(ats:NewJoiner[] newJoiners, map<string> statuses,
-        map<string> documentsStatuses) returns NewJoinerListItem[] =>
+        map<string> documentsStatuses, map<string> countryNames) returns NewJoinerListItem[] =>
     from ats:NewJoiner joiner in newJoiners
     let string key = joiner.candidateVacancyId.toString()
     let string? emailStatus = statuses[key]
     let string documentsStatus = documents:statusOf(emailStatus, documentsStatuses[key])
     select {
         ...joiner,
+        offerCountryName: onboarding:offerCountryName(joiner, countryNames),
         onboardingEmailStatus: emailStatus,
         documentsStatus: documentsStatus == documents:NOT_OPEN ? () : documentsStatus
     };

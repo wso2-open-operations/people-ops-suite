@@ -300,6 +300,8 @@ public type AppConfig record {|
 # A new joiner on the New Joiners list, with where their onboarding email stands.
 type NewJoinerListItem record {|
     *ats:NewJoiner;
+    # The offer country's name from the active hiring locations, or () when none has its code
+    string? offerCountryName;
     # `DRAFT` once HR has saved it, `SENT` once sent, or () when nothing is saved
     string? onboardingEmailStatus;
     # Where their documents step stands once the email is sent (`NOT_STARTED`, `IN_PROGRESS`, `READY`
