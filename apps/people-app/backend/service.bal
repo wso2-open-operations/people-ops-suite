@@ -1414,7 +1414,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
     # + return - The documents, or 404 when the application isn't a new joiner or isn't the candidate's
     resource function get careers/new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx,
             @http:Header {name: "x-candidate-email"} string candidateEmail)
-        returns documents:CandidateDocuments|http:Forbidden|http:NotFound|http:InternalServerError {
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
 
         authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
         if userInfo is error {
@@ -1428,7 +1428,12 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if joiner !is ats:NewJoiner {
             return joiner;
         }
-        return candidateDocumentsOrError(candidateVacancyId);
+        documents:CandidateDocuments|http:InternalServerError found = candidateDocumentsOrError(candidateVacancyId);
+        if found is http:InternalServerError {
+            return found;
+        }
+        // Personal details and identity files are not for a shared cache or the browser's history.
+        return <http:Ok>{body: found, headers: {"Cache-Control": "no-store, private"}};
     }
 
     # Saves a candidate's personal details. Required fields may be empty until they mark it complete.
@@ -1644,7 +1649,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
     # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
     # or 404 when the application isn't a new joiner
     resource function get new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx)
-        returns documents:NewJoinerDocuments|http:Forbidden|http:NotFound|http:InternalServerError {
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
 
         authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
         if userInfo is error {
@@ -1654,7 +1659,13 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if denied !is () {
             return denied;
         }
-        return newJoinerDocumentsOrError(candidateVacancyId);
+        documents:NewJoinerDocuments|http:NotFound|http:InternalServerError found =
+            newJoinerDocumentsOrError(candidateVacancyId);
+        if found !is documents:NewJoinerDocuments {
+            return found;
+        }
+        // Personal details and identity files are not for a shared cache or the browser's history.
+        return <http:Ok>{body: found, headers: {"Cache-Control": "no-store, private"}};
     }
 
     # One of a new joiner's uploaded files, for People Ops to open. PDFs and images show in the browser;
@@ -1703,6 +1714,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         http:Response response = new;
         response.setBinaryPayload(content, contentType ?: "application/octet-stream");
         response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Cache-Control", "no-store, private");
         response.setHeader("Content-Disposition",
                 string `${inline ? "inline" : "attachment"}; filename*=UTF-8''${headerEncodedName(name)}`);
         return response;
