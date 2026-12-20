@@ -58,6 +58,12 @@ public isolated service class JwtInterceptor {
                 return <http:InternalServerError>{body: {message: errorMsg}};
             }
 
+            // A user token that missed the user conversion is not a client, whatever client_id it carries.
+            if namesAUser(clientInfo) {
+                log:printWarn(string `A token that names a user reached the client path: ${userInfo.message()}`);
+                return <http:Forbidden>{body: {message: "Unauthorized client!"}};
+            }
+
             // The Careers app reaches the careers/ paths and nothing else.
             if isCareersClient(clientInfo.client_id, careersAppClientId) && isCareersPath(path) {
                 ctx.set(HEADER_USER_INFO, {email: string `client:${clientInfo.client_id}`, groups: [CAREERS_APP_GROUP]});
@@ -65,7 +71,7 @@ public isolated service class JwtInterceptor {
             }
 
             log:printWarn(string `Client ${clientInfo.client_id} is not allowed to access: `
-                    + string `${req.method} ${path.toBalString()}`);
+                    + string `${req.method} ${path.toBalString()}: ${userInfo.message()}`);
             return <http:Forbidden>{body: {message: "Unauthorized client!"}};
         }
 

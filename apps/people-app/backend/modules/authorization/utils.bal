@@ -52,3 +52,13 @@ public isolated function isCareersPath(string[] path) returns boolean {
 public isolated function isCareersClient(string clientId, string configuredClientId) returns boolean {
     return configuredClientId.trim() != "" && clientId == configuredClientId;
 }
+
+# Whether a client-credentials payload names a user. A user token that failed the user
+# payload conversion (for example, one without groups) can land on the client path, and
+# it carries an email claim that a real client-credentials token never has.
+#
+# + clientInfo - Payload read as a client-credentials token
+# + return - True when the payload carries an email claim
+public isolated function namesAUser(ClientCredentialJwtPayload clientInfo) returns boolean {
+    return clientInfo.hasKey("email");
+}

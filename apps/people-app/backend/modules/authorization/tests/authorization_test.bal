@@ -30,3 +30,11 @@ isolated function testAnUnsetClientIdLetsNoOneIn() {
     test:assertTrue(isCareersClient("abc", "abc"));
     test:assertFalse(isCareersClient("abd", "abc"));
 }
+
+@test:Config {}
+isolated function testATokenWithAnEmailNamesAUser() {
+    ClientCredentialJwtPayload withEmail = {client_id: "careers-client", "email": "jane@example.com"};
+    ClientCredentialJwtPayload withoutEmail = {client_id: "careers-client"};
+    test:assertTrue(namesAUser(withEmail));
+    test:assertFalse(namesAUser(withoutEmail));
+}
