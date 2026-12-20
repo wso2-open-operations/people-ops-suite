@@ -94,8 +94,8 @@ DROP TEMPORARY TABLE `ats_country_check`;
 -- and employment type: the offer's country (hris_offer.offer_country) and its job
 -- requisition's employment type (hris_job_requisition.jr_employment_type) pick the
 -- row. Sending it attaches every file under document_link in the onboarding
--- documents blob container, whose address and read-only SAS token are People App
--- configuration, never data.
+-- documents blob container, whose address and SAS token (read, add, create, write,
+-- delete and list) are People App configuration, never data.
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE `onboarding_email_templates` (

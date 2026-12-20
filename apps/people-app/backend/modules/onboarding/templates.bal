@@ -12,8 +12,10 @@
 // "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
+// under the License.
 import people.ats;
 import people.database;
+import people.documents;
 import people.storage;
 
 import ballerina/lang.regexp;
@@ -144,9 +146,9 @@ public isolated function missingTemplates(ats:NewJoiner[] joiners, map<string> e
         if emailStatuses[joiner.candidateVacancyId.toString()] == "SENT" {
             continue;
         }
-        string? country = joiner.offerCountry;
+        string country = (joiner.offerCountry ?: "").trim();
         string employmentType = joiner.employmentType.trim();
-        if country is () || country.trim() == "" || employmentType == "" {
+        if country == "" || employmentType == "" {
             unplaced += 1;
             continue;
         }
@@ -214,7 +216,16 @@ public isolated function uploadProblem(storage:StoredFile[] existing, string nam
 # + return - Each file's name, size and upload date
 public isolated function templateFiles(storage:StoredFile[] files) returns TemplateFile[] =>
     from storage:StoredFile file in files
-    select {name: file.name, size: file.size, uploadedOn: file.lastModified};
+    select {name: file.name, size: file.size, uploadedOn: uploadedOn(file.lastModified)};
+
+# An upload time as shown, from the storage's date.
+#
+# + lastModified - The storage's RFC 1123 date
+# + return - `YYYY-MM-DD HH:mm:ss` in UTC, or an empty string when it can't be read
+isolated function uploadedOn(string lastModified) returns string {
+    string|error shown = documents:uploadedOn(lastModified);
+    return shown is string ? shown : "";
+}
 
 # A template as opened for editing.
 #

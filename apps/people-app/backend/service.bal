@@ -1624,7 +1624,14 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return <http:Conflict>{body: {message: TEMPLATE_STALE}};
         }
         log:printInfo("Onboarding email template changed", id = id, invokerEmail = userInfo.email);
-        return templateViewOrError(id);
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view is onboarding:OnboardingEmailTemplateView {
+            return view;
+        }
+        // The change is saved, so say so: a retry would only meet a stale version.
+        log:printError("Onboarding email template was changed but couldn't be read back", id = id,
+                reason = view is http:NotFound ? "the row was not found" : "reading the row or its files failed (logged above)");
+        return <http:InternalServerError>{body: {message: "The template was saved, but couldn't be loaded. Reload to see it."}};
     }
 
     # Deletes an onboarding email template, and its files when no other template uses the folder.
@@ -1673,8 +1680,9 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             foreach storage:StoredFile file in files {
                 error? deleted = storage:deleteTemplateFile(row.documentLink, file.name);
                 if deleted is error {
-                    log:printError(filesError, deleted, id = id);
-                    return <http:InternalServerError>{body: {message: filesError}};
+                    string partial = "Couldn't delete all of the template's files. Some may already be deleted; try again.";
+                    log:printError(partial, deleted, id = id);
+                    return <http:InternalServerError>{body: {message: partial}};
                 }
             }
         }

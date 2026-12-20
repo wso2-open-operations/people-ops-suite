@@ -12,6 +12,7 @@
 // "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
+// under the License.
 import people.ats;
 import people.storage;
 
@@ -38,7 +39,7 @@ isolated function expectError(OnboardingEmailTemplateContent c, string message) 
 }
 
 isolated function stored(string name, int size) returns storage:StoredFile =>
-    {path: "LK/Permanent/" + name, name, size, contentType: "", lastModified: "2026-12-01"};
+    {path: "LK/Permanent/" + name, name, size, contentType: "", lastModified: "Sun, 20 Dec 2026 08:31:15 GMT"};
 
 @test:Config {}
 isolated function testTemplateRefusesUnknownPlaceholders() {
@@ -150,6 +151,25 @@ isolated function testMissingTemplatesCountWaitingJoiners() {
 }
 
 @test:Config {}
+isolated function testTemplateFilesFallBackToNoDateWhenTheDateIsUnreadable() {
+    storage:StoredFile odd = {path: "LK/Permanent/a.pdf", name: "a.pdf", size: 10, contentType: "", lastModified: "yesterday"};
+    test:assertEquals(templateFiles([odd]), [{name: "a.pdf", size: 10, uploadedOn: ""}]);
+}
+
+@test:Config {}
+isolated function testMissingTemplatesIgnoreSpacesAroundCountryAndType() {
+    ats:NewJoiner[] joiners = [
+        waiting(1, " LK ", " Permanent "),
+        waiting(2, " BR", "Internship "),
+        waiting(3, "BR ", " Internship")
+    ];
+    [MissingTemplate[], int] result = missingTemplates(joiners, {}, ["LK|Permanent"], ["BR", "LK"]);
+    test:assertEquals(result, [[
+        {countryCode: "BR", employmentType: "Internship", waiting: 2, hasLocation: true}
+    ], 0]);
+}
+
+@test:Config {}
 isolated function testMissingWindowStartsThirtyDaysBack() returns error? {
     test:assertEquals(missingWindowStart(check time:utcFromString("2026-12-20T03:00:00Z")), "2026-11-20");
 }
@@ -174,7 +194,7 @@ isolated function testUploadKeepsTheTemplateUnder20MB() {
 
 @test:Config {}
 isolated function testViewsShapeTheRows() {
-    test:assertEquals(templateFiles([stored("a.pdf", 10)]), [{name: "a.pdf", size: 10, uploadedOn: "2026-12-01"}]);
+    test:assertEquals(templateFiles([stored("a.pdf", 10)]), [{name: "a.pdf", size: 10, uploadedOn: "2026-12-20 08:31:15"}]);
     OnboardingEmailTemplateListItem item = templateListItem({id: 3, countryCode: "LK", employmentType: "Permanent",
             subject: "S", documentLink: "LK/Permanent/", cc: "a@example.com; b@example.com", recruiter: (),
             updatedBy: "x@example.com", updatedOn: "2026-12-01 10:00:00"}, 2);
