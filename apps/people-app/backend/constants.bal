@@ -22,8 +22,9 @@ const ERROR_EMPLOYEE_CREATION_FAILED = "Error occurred while creating a new empl
 const WARNING_GROUP_ASSIGNMENT_FAILED = "Employee created successfully, but some group assignments failed";
 const MAX_BULK_ROWS = 100;
 const CAREERS_APP_ONLY = "Only the Careers app can work on a candidate's documents";
-# The largest request body the service reads: a candidate's largest file, with room for the multipart framing.
-const int MAX_REQUEST_BYTES = documents:MAX_FILE_BYTES + 65536;
+# The largest request body the service reads: the base64 of a candidate's largest file, with 64 KB for the name and
+# the JSON.
+const int MAX_REQUEST_BYTES = documents:MAX_FILE_BASE64_LENGTH + 65536;
 
 // Bulk user information CSV field names
 const CSV_FIELD_FIRST_NAME = "firstName";
