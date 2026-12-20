@@ -3577,14 +3577,15 @@ isolated function deleteOnboardingEmailTemplateQuery(int id, string version) ret
 isolated function countOnboardingEmailTemplatesInFolderQuery(string documentLink) returns sql:ParameterizedQuery =>
     `SELECT COUNT(*) FROM onboarding_email_templates WHERE document_link = ${documentLink}`;
 
-# List the country codes of the active hiring locations.
+# List the countries of the active hiring locations, each with its location's name.
 #
-# + return - Parameterized query returning each code once
-isolated function getHiringLocationCountryCodesQuery() returns sql:ParameterizedQuery =>
-    `SELECT DISTINCT country_code
+# + return - Parameterized query returning each code once, sorted by name
+isolated function getHiringCountriesQuery() returns sql:ParameterizedQuery =>
+    `SELECT country_code AS code, MIN(TRIM(allowed_location)) AS name
      FROM companies_allowed_locations
      WHERE is_active = 1 AND country_code IS NOT NULL AND country_code <> ''
-     ORDER BY country_code`;
+     GROUP BY country_code
+     ORDER BY name, code`;
 
 # The onboarding email kept for one new joiner.
 #

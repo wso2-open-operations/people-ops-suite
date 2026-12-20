@@ -1840,6 +1840,14 @@ public type OnboardingEmailTemplateFields record {|
     string? recruiter;
 |};
 
+# A country new joiners can be hired in: an active hiring location's country.
+public type HiringCountry record {|
+    # Country code, as the ATS records it (for example "LK")
+    string code;
+    # The hiring location's name (for example "Sri Lanka")
+    string name;
+|};
+
 # An onboarding email template as listed, without its body.
 public type OnboardingEmailTemplateSummary record {|
     # Template ID

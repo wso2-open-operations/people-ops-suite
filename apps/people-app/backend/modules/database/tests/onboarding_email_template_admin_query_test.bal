@@ -59,11 +59,25 @@ isolated function testTemplatesAreListedByCountryThenType() {
 }
 
 @test:Config {}
-isolated function testHiringLocationCodesAreActiveAndSet() {
-    string text = templateFlat(getHiringLocationCountryCodesQuery());
+isolated function testHiringCountriesAreActiveAndSet() {
+    string text = templateFlat(getHiringCountriesQuery());
     test:assertTrue(text.includes("is_active = 1"), text);
     test:assertTrue(text.includes("country_code <> ''"), text);
-    test:assertTrue(text.includes("DISTINCT"), text);
+}
+
+@test:Config {}
+isolated function testHiringCountriesComeOncePerCodeWithTheLocationName() {
+    // India is a hiring location under two companies: one row, one name.
+    string text = templateFlat(getHiringCountriesQuery());
+    test:assertTrue(text.includes("country_code AS code"), text);
+    test:assertTrue(text.includes("MIN(TRIM(allowed_location)) AS name"), text);
+    test:assertTrue(text.includes("GROUP BY country_code"), text);
+}
+
+@test:Config {}
+isolated function testHiringCountriesAreSortedByName() {
+    string text = templateFlat(getHiringCountriesQuery());
+    test:assertTrue(text.includes("ORDER BY name, code"), text);
 }
 
 @test:Config {}

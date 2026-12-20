@@ -13,6 +13,7 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+import people.database;
 
 # A file the onboarding email attaches.
 public type OnboardingAttachment record {|
@@ -188,8 +189,8 @@ public type MissingTemplate record {|
 
 # What a new template can be made for.
 public type OnboardingEmailTemplateChoices record {|
-    # Country codes of the hiring locations
-    string[] countryCodes;
+    # Countries of the hiring locations, each with its location's name, sorted by name
+    database:HiringCountry[] countries;
     # Employment types to choose from
     string[] employmentTypes;
     # Pairs with new joiners waiting and no template

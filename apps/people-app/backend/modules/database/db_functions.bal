@@ -2222,14 +2222,13 @@ public isolated function countOnboardingEmailTemplatesInFolder(string documentLi
     return databaseClient->queryRow(countOnboardingEmailTemplatesInFolderQuery(documentLink));
 }
 
-# List the country codes of the active hiring locations.
+# List the countries of the active hiring locations, each with its location's name.
 #
-# + return - Each code once, sorted, or an error
-public isolated function getHiringLocationCountryCodes() returns string[]|error {
-    stream<record {|string country_code;|}, sql:Error?> rows =
-        databaseClient->query(getHiringLocationCountryCodesQuery());
-    return from record {|string country_code;|} row in rows
-        select row.country_code;
+# + return - Each country once, sorted by name, or an error
+public isolated function getHiringCountries() returns HiringCountry[]|error {
+    stream<HiringCountry, sql:Error?> rows = databaseClient->query(getHiringCountriesQuery());
+    return from HiringCountry row in rows
+        select row;
 }
 
 # Read the onboarding email kept for one new joiner.

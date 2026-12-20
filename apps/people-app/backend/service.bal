@@ -1456,9 +1456,9 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
         }
         string customError = "Couldn't read the onboarding email template choices";
-        string[]|error countryCodes = database:getHiringLocationCountryCodes();
-        if countryCodes is error {
-            log:printError(customError, countryCodes);
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printError(customError, countries);
             return <http:InternalServerError>{body: {message: customError}};
         }
         string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
@@ -1485,8 +1485,9 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return <http:InternalServerError>{body: {message: customError}};
         }
         [onboarding:MissingTemplate[], int] [missing, unplaced] =
-            onboarding:missingTemplates(joiners, statuses, templateKeys, countryCodes);
-        return {countryCodes, employmentTypes, missing, unplaced};
+            onboarding:missingTemplates(joiners, statuses, templateKeys,
+                from database:HiringCountry country in countries select country.code);
+        return {countries, employmentTypes, missing, unplaced};
     }
 
     # One onboarding email template with its body and files.
@@ -1539,12 +1540,13 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         string countryCode = payload.countryCode.trim();
         string employmentType = payload.employmentType.trim();
         string customError = "Error creating the onboarding email template";
-        string[]|error countryCodes = database:getHiringLocationCountryCodes();
-        if countryCodes is error {
-            log:printError(customError, countryCodes);
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printError(customError, countries);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        if countryCodes.indexOf(countryCode) is () {
+        string[] hiringCodes = from database:HiringCountry country in countries select country.code;
+        if hiringCodes.indexOf(countryCode) is () {
             return <http:BadRequest>{body: {message: string `${countryCode} isn't a hiring location in the People App yet.`}};
         }
         string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
