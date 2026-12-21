@@ -31,6 +31,7 @@ import type { OfferLetter } from "@/types/types";
 import CenteredSpinner from "@component/common/CenteredSpinner";
 import { fetchOfferLetter } from "@utils/careersApi";
 import { pillButtonSx } from "@utils/styles";
+import OnboardingEmailButton from "@view/applications/components/OnboardingEmailButton";
 
 // The frame settings that keep scripts in the letter from running.
 const LETTER_FRAME_SANDBOX = "allow-same-origin";
@@ -191,6 +192,25 @@ export const OfferLetterButton = ({ applicationId, jobTitle }: OfferLetterButton
     </>
   );
 };
+
+interface AcceptedOfferLettersProps {
+  applicationId: string;
+  jobTitle: string;
+  // Whether People Ops have sent the onboarding email.
+  emailSent: boolean;
+}
+
+// What an accepted offer's candidate was sent: the offer letter, and the onboarding email once People Ops send it.
+export const AcceptedOfferLetters = ({
+  applicationId,
+  jobTitle,
+  emailSent,
+}: AcceptedOfferLettersProps) => (
+  <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
+    <OfferLetterButton applicationId={applicationId} jobTitle={jobTitle} />
+    {emailSent && <OnboardingEmailButton applicationId={applicationId} />}
+  </Stack>
+);
 
 interface OfferActionsProps {
   applicationId: string;

@@ -36,6 +36,11 @@ isolated function testDocumentsPath() {
 }
 
 @test:Config {}
+isolated function testOnboardingEmailPath() {
+    test:assertEquals(onboardingEmailPath("7"), "/careers/new-joiners/7/onboarding-email");
+}
+
+@test:Config {}
 isolated function testMaxUploadBytes() {
     // The base64 of a 10 MB file (13981016) plus 64 KB.
     test:assertEquals(MAX_UPLOAD_BYTES, 14046552);
@@ -68,6 +73,9 @@ service / on new http:Listener(9099) {
         }
         return {body: {status: "IN_PROGRESS", files: []}};
     }
+
+    resource function get careers/new\-joiners/[string id]/onboarding\-email(@http:Header {name: "x-candidate-email"} string email)
+            returns json => {subject: "Welcome", body: "<p>Hi</p>", attachments: [], askedFor: id, askedBy: email};
 }
 
 @test:Config {}
@@ -89,4 +97,13 @@ function testUploadReachesThePeopleAppAsJson() returns error? {
     test:assertEquals(got.email, "x@example.com");
     test:assertEquals(got.replace, "true");
     test:assertEquals(got.contentType, "application/json");
+}
+
+@test:Config {}
+function testTheOnboardingEmailIsAskedForWithTheCandidatesEmail() returns error? {
+    http:Response resp = check getOnboardingEmail("5", "x@example.com", "req-2");
+
+    test:assertEquals(resp.statusCode, 200);
+    json body = check resp.getJsonPayload();
+    test:assertEquals(body, {subject: "Welcome", body: "<p>Hi</p>", attachments: [], askedFor: "5", askedBy: "x@example.com"});
 }

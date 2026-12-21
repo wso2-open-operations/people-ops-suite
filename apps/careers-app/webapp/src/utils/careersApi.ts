@@ -23,6 +23,7 @@ import {
   OfferAnswer,
   OfferLetter,
   OnboardingDocuments,
+  OnboardingEmail,
   PersonalDetails,
 } from "@/types/types";
 import { AppConfig } from "@config/config";
@@ -93,6 +94,17 @@ export async function respondToOffer(applicationId: string, answer: OfferAnswer)
 export async function fetchOfferLetter(applicationId: string): Promise<OfferLetter | null> {
   try {
     return (await api().get<OfferLetter>(`${applicationUrl(applicationId)}/offer/letter`)).data;
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+    throw error;
+  }
+}
+
+// The onboarding email the candidate was sent for an accepted offer; null until it is sent.
+export async function fetchOnboardingEmail(applicationId: string): Promise<OnboardingEmail | null> {
+  try {
+    return (await api().get<OnboardingEmail>(`${applicationUrl(applicationId)}/onboarding-email`))
+      .data;
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 404) return null;
     throw error;

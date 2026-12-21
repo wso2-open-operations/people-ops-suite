@@ -92,6 +92,15 @@ export interface OfferLetter {
   html: string;
 }
 
+// The onboarding email a new joiner was sent, as the Careers app shows it to them: no addresses.
+export interface OnboardingEmail {
+  subject: string;
+  // The HTML, as sent.
+  body: string;
+  // The names of the files attached.
+  attachments: string[];
+}
+
 // Where a new joiner's documents step stands.
 export type DocumentsStep = "NOT_OPEN" | "NOT_STARTED" | "IN_PROGRESS" | "READY" | "VERIFIED";
 

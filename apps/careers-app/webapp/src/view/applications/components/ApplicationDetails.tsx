@@ -41,7 +41,7 @@ import {
 } from "@view/applications/applicationHelpers";
 import DocumentsSection from "@view/applications/components/DocumentsSection";
 import InterviewsSection from "@view/applications/components/InterviewsSection";
-import OfferActions, { OfferLetterButton } from "@view/applications/components/OfferActions";
+import OfferActions, { AcceptedOfferLetters } from "@view/applications/components/OfferActions";
 import ProgressHistory from "@view/applications/components/ProgressHistory";
 
 const PANEL_TONES = {
@@ -279,7 +279,12 @@ const ApplicationDetails = ({
               steps.
             </Typography>
             <Box sx={{ my: 1.5 }}>
-              <OfferLetterButton applicationId={application.id} jobTitle={application.jobTitle} />
+              {/* The documents step opens when the onboarding email is sent. */}
+              <AcceptedOfferLetters
+                applicationId={application.id}
+                jobTitle={application.jobTitle}
+                emailSent={!!documents && documents.status !== "NOT_OPEN"}
+              />
             </Box>
           </OutcomePanel>
         )}

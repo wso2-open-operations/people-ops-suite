@@ -202,6 +202,21 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             "Failed to load your documents", requestId);
     }
 
+    # The onboarding email the signed-in candidate was sent for one of their own accepted offers, read from the
+    # People App: its subject, body and the names of the files attached. 404 until it is sent.
+    resource function get applications/[string applicationId]/onboarding\-email(http:RequestContext ctx)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
+        string requestId = types:requestIdOf(ctx);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
+        if caller !is jwt:CallerDetails {
+            return caller;
+        }
+        return peopleReply(people:getOnboardingEmail(applicationId, caller.email, requestId),
+            "Failed to load your onboarding email", requestId);
+    }
+
     # Saves the signed-in candidate's personal details.
     resource function put applications/[string applicationId]/documents/personal\-details(http:RequestContext ctx,
             @http:Payload json details)

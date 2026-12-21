@@ -57,6 +57,10 @@ final types:TokenCache tokenCache = new;
 public isolated function documentsPath(string applicationId, string suffix = "") returns string =>
     string `/careers/new-joiners/${applicationId}/documents${suffix}`;
 
+# The People App path of the onboarding email the candidate was sent.
+public isolated function onboardingEmailPath(string applicationId) returns string =>
+    string `/careers/new-joiners/${applicationId}/onboarding-email`;
+
 # The path of one uploaded file. The name is one path segment, encoded as JavaScript's encodeURIComponent does.
 public isolated function filePath(string applicationId, string name) returns string =>
     documentsPath(applicationId, "/files/" + encodeSegment(name));
@@ -127,6 +131,13 @@ public isolated function getDocuments(string applicationId, string email, string
         returns http:Response|error =>
     withToken(isolated function(string token) returns http:Response|error {
         return peopleHttpClient->get(documentsPath(applicationId), authHeaders(token, email, requestId));
+    });
+
+# The onboarding email the candidate was sent: its subject, body and the names of the files attached.
+public isolated function getOnboardingEmail(string applicationId, string email, string requestId)
+        returns http:Response|error =>
+    withToken(isolated function(string token) returns http:Response|error {
+        return peopleHttpClient->get(onboardingEmailPath(applicationId), authHeaders(token, email, requestId));
     });
 
 # Saves the candidate's personal details.

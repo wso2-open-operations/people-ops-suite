@@ -27,6 +27,7 @@ import {
   deleteDocument,
   fetchOfferLetter,
   fetchOnboardingDocuments,
+  fetchOnboardingEmail,
   respondToOffer,
   savePersonalDetails,
   uploadDocument,
@@ -137,6 +138,20 @@ describe("an offer letter", () => {
   it("is null when the application has none", async () => {
     respondWith(404);
     await expect(fetchOfferLetter("a1")).resolves.toBeNull();
+  });
+});
+
+describe("the onboarding email", () => {
+  it("loads it from the onboarding email address", async () => {
+    const email = { subject: "Welcome", body: "<p>Hi</p>", attachments: ["form.docx"] };
+    respondWith(200, email);
+    await expect(fetchOnboardingEmail("a1")).resolves.toEqual(email);
+    expect(sent()).toMatchObject({ method: "get", url: "/applications/a1/onboarding-email" });
+  });
+
+  it("is null until it is sent", async () => {
+    respondWith(404);
+    await expect(fetchOnboardingEmail("a1")).resolves.toBeNull();
   });
 });
 
