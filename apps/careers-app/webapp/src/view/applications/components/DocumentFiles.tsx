@@ -13,14 +13,29 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { Box, Button, IconButton, Stack, Tooltip, Typography } from "@wso2/oxygen-ui";
-import { FileUp, Trash2 } from "@wso2/oxygen-ui-icons-react";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  IconButton,
+  LinearProgress,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@wso2/oxygen-ui";
+import { FileUp, Trash2, X } from "@wso2/oxygen-ui-icons-react";
 
 import { useRef } from "react";
 
 import type { DocumentFile } from "@/types/types";
 import { pillButtonSx } from "@utils/styles";
 import { ACCEPTED_FILES, MAX_FILES } from "@view/applications/onboardingDocuments";
+import {
+  type UploadRow,
+  type UploadState,
+  fileListItems,
+  isInFlight,
+} from "@view/applications/uploadProgress";
 
 const MEGABYTE = 1024 * 1024;
 
@@ -29,19 +44,69 @@ const sizeText = (bytes: number) =>
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / MEGABYTE).toFixed(1)} MB`;
 
+interface UploadStatusProps {
+  name: string;
+  upload: UploadState;
+  onDismiss: (name: string) => void;
+}
+
+// Where a picked file's upload is, at the end of its line. A file that was not uploaded gets a button to clear the line.
+const UploadStatus = ({ name, upload, onDismiss }: UploadStatusProps) => {
+  const text = (value: string, color = "text.secondary") => (
+    <Typography fontSize="0.85rem" color={color}>
+      {value}
+    </Typography>
+  );
+  switch (upload.kind) {
+    case "waiting":
+      return text("Waiting");
+    case "sending":
+      return text(`${upload.percent}%`, "text.primary");
+    case "saving":
+      return text("Saving…", "text.primary");
+    default:
+      return (
+        <Stack direction="row" alignItems="center" gap={0.5}>
+          {upload.kind === "failed"
+            ? text(`Not uploaded: ${upload.reason}`, "error")
+            : text("Not uploaded")}
+          <Tooltip title="Clear">
+            <IconButton size="small" aria-label={`Clear ${name}`} onClick={() => onDismiss(name)}>
+              <X size={16} />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+      );
+  }
+};
+
 interface DocumentFilesProps {
   files: DocumentFile[];
+  // The picked files not uploaded yet: on their way, or not uploaded after a failure.
+  uploads: UploadRow[];
   // False when the files can no longer be changed, or a request is in flight.
   disabled: boolean;
   // Whether the files can be added and deleted at all; false once they are verified.
   editable: boolean;
   onPick: (files: File[]) => void;
   onDelete: (name: string) => void;
+  // Clears the line of a file that was not uploaded.
+  onDismiss: (name: string) => void;
 }
 
-// The uploaded files, with a button to add more and one to delete each.
-const DocumentFiles = ({ files, disabled, editable, onPick, onDelete }: DocumentFilesProps) => {
+// The uploaded files, with a button to add more and one to delete each, and the picked files with how far each upload is.
+const DocumentFiles = ({
+  files,
+  uploads,
+  disabled,
+  editable,
+  onPick,
+  onDelete,
+  onDismiss,
+}: DocumentFilesProps) => {
   const input = useRef<HTMLInputElement>(null);
+  const items = fileListItems(files, uploads);
+  const uploading = uploads.some(isInFlight);
   return (
     <Box sx={{ p: 3 }}>
       <Stack
@@ -78,18 +143,20 @@ const DocumentFiles = ({ files, disabled, editable, onPick, onDelete }: Document
             />
             <Button
               variant="outlined"
-              startIcon={<FileUp size={16} />}
+              startIcon={
+                uploading ? <CircularProgress size={16} color="inherit" /> : <FileUp size={16} />
+              }
               disabled={disabled}
               onClick={() => input.current?.click()}
               sx={{ ...pillButtonSx, px: 2.5 }}
             >
-              Upload files
+              {uploading ? "Uploading…" : "Upload files"}
             </Button>
           </>
         )}
       </Stack>
 
-      {files.length === 0 ? (
+      {items.length === 0 ? (
         <Typography fontSize="0.9rem" color="text.secondary" mt={2}>
           No files uploaded yet.
         </Typography>
@@ -98,35 +165,47 @@ const DocumentFiles = ({ files, disabled, editable, onPick, onDelete }: Document
           divider={<Box sx={{ borderTop: "1px solid", borderColor: "divider" }} />}
           sx={{ mt: 2 }}
         >
-          {files.map((file) => (
+          {items.map(({ key, name, size, upload }) => (
             <Stack
-              key={file.name}
+              key={key}
               direction="row"
               alignItems="center"
               justifyContent="space-between"
               gap={2}
               sx={{ py: 1.25 }}
             >
-              <Box sx={{ minWidth: 0 }}>
+              <Box sx={{ minWidth: 0, flex: 1 }}>
                 <Typography fontSize="0.9rem" fontWeight={600} color="text.primary" noWrap>
-                  {file.name}
+                  {name}
                 </Typography>
                 <Typography fontSize="0.8rem" color="text.secondary">
-                  {sizeText(file.size)}
+                  {sizeText(size)}
                 </Typography>
+                {(upload?.kind === "sending" || upload?.kind === "saving") && (
+                  <LinearProgress
+                    aria-label={`Uploading ${name}`}
+                    variant={upload.kind === "sending" ? "determinate" : "indeterminate"}
+                    value={upload.kind === "sending" ? upload.percent : undefined}
+                    sx={{ mt: 1, maxWidth: 360, borderRadius: 1 }}
+                  />
+                )}
               </Box>
-              {editable && (
-                <Tooltip title="Delete file">
-                  <span>
-                    <IconButton
-                      aria-label={`Delete ${file.name}`}
-                      disabled={disabled}
-                      onClick={() => onDelete(file.name)}
-                    >
-                      <Trash2 size={18} />
-                    </IconButton>
-                  </span>
-                </Tooltip>
+              {upload ? (
+                <UploadStatus name={name} upload={upload} onDismiss={onDismiss} />
+              ) : (
+                editable && (
+                  <Tooltip title="Delete file">
+                    <span>
+                      <IconButton
+                        aria-label={`Delete ${name}`}
+                        disabled={disabled}
+                        onClick={() => onDelete(name)}
+                      >
+                        <Trash2 size={18} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                )
               )}
             </Stack>
           ))}

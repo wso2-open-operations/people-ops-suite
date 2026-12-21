@@ -128,11 +128,13 @@ export async function savePersonalDetails(
 }
 
 // Uploads one file as JSON with its name and its bytes in base64, because Cloudflare challenges a request body of raw
-// binary. replace is true when a file of that name is already there.
+// binary. replace is true when a file of that name is already there. onProgress hears the share of the request sent so
+// far, from 0 to 1, when the browser knows its size.
 export async function uploadDocument(
   applicationId: string,
   file: File,
   replace: boolean,
+  onProgress?: (share: number) => void,
 ): Promise<OnboardingDocuments> {
   const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
   return (
@@ -142,6 +144,9 @@ export async function uploadDocument(
       {
         timeout: DOCUMENT_UPLOAD_TIMEOUT_MS,
         ...(replace ? { params: { replace: true } } : {}),
+        onUploadProgress: ({ progress }) => {
+          if (progress !== undefined) onProgress?.(progress);
+        },
       },
     )
   ).data;

@@ -30,6 +30,7 @@ import {
   savePersonalDetails,
   uploadDocument,
 } from "@utils/careersApi";
+import { warnBeforeLeaving } from "@utils/leaveWarning";
 import { cardSx, dialogCancelButtonSx, dialogConfirmButtonSx, pillButtonSx } from "@utils/styles";
 import DocumentFiles from "@view/applications/components/DocumentFiles";
 import PersonalDetailsForm from "@view/applications/components/PersonalDetailsForm";
@@ -41,8 +42,12 @@ import {
   personalDetailsProblems,
   prepareUploads,
 } from "@view/applications/onboardingDocuments";
-
-type Upload = { file: File; replace: boolean };
+import {
+  type Upload,
+  type UploadRow,
+  isInFlight,
+  runUploads,
+} from "@view/applications/uploadProgress";
 
 const emptyDetails = (firstName: string, lastName: string): PersonalDetails => ({
   title: "",
@@ -129,6 +134,12 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefres
   // True while a request is in flight; the actions are off until it ends.
   const [busy, setBusy] = useState(false);
   const [pendingUploads, setPendingUploads] = useState<Upload[] | null>(null);
+  // The picked files not uploaded yet, with how far each one is.
+  const [uploads, setUploads] = useState<UploadRow[]>([]);
+  const uploading = uploads.some(isInFlight);
+
+  // Closing or reloading the page would drop the uploads on their way, so the browser asks first.
+  useEffect(() => (uploading ? warnBeforeLeaving() : undefined), [uploading]);
 
   // The names of the application arrive with the profile; they are taken only while nothing was saved or typed.
   useEffect(() => {
@@ -184,21 +195,27 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefres
     if (next?.personalDetails) setDraft(next.personalDetails);
   };
 
-  // Uploads one file after another, and stops at the first that fails.
-  const upload = async (uploads: Upload[]) => {
+  // Uploads one file after another, showing how far each one is, and stops at the first that fails.
+  const upload = async (plan: Upload[]) => {
     setBusy(true);
     try {
-      for (const { file, replace } of uploads)
-        onChange(await uploadDocument(applicationId, file, replace));
-      toast(SnackMessage.success.fileUploaded, "success");
-    } catch (error) {
-      fail(error);
+      const failure = await runUploads(
+        plan,
+        ({ file, replace }, onProgress) => uploadDocument(applicationId, file, replace, onProgress),
+        setUploads,
+        onChange,
+        documentsErrorMessage,
+      );
+      if (failure) fail(failure.error);
+      else toast(SnackMessage.success.fileUploaded, "success");
     } finally {
       setBusy(false);
     }
   };
 
+  // A new pick clears the lines of files that were not uploaded before.
   const pick = (picked: File[]) => {
+    setUploads([]);
     const { plan, problems } = prepareUploads(picked, documents.files);
     if (problems.length) toast(problems.join(" "), "error");
     if (plan.some((step) => step.replace)) setPendingUploads(plan);
@@ -212,9 +229,9 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefres
           names={pendingUploads.filter((step) => step.replace).map((step) => step.file.name)}
           onCancel={() => setPendingUploads(null)}
           onConfirm={() => {
-            const uploads = pendingUploads;
+            const plan = pendingUploads;
             setPendingUploads(null);
-            void upload(uploads);
+            void upload(plan);
           }}
         />
       )}
@@ -256,12 +273,14 @@ const DocumentsBody = ({ applicationId, documents, applicant, onChange, onRefres
       <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
         <DocumentFiles
           files={documents.files}
+          uploads={uploads}
           editable={editable}
           disabled={busy}
           onPick={pick}
           onDelete={(name) =>
             void run(() => deleteDocument(applicationId, name), SnackMessage.success.fileDeleted)
           }
+          onDismiss={(name) => setUploads((rows) => rows.filter((row) => row.name !== name))}
         />
       </Box>
 

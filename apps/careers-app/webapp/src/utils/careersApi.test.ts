@@ -13,7 +13,12 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import {
+  AxiosError,
+  type AxiosProgressEvent,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APIService } from "@utils/apiService";
@@ -57,6 +62,15 @@ const sent = () => {
     token: config.headers.get("Authorization"),
   };
 };
+
+// A browser's report of how much of an upload was sent.
+const progressEvent = (event: Partial<AxiosProgressEvent>): AxiosProgressEvent => ({
+  loaded: 0,
+  bytes: 0,
+  upload: true,
+  lengthComputable: true,
+  ...event,
+});
 
 beforeEach(() => {
   adapter.mockReset();
@@ -161,6 +175,27 @@ describe("the onboarding documents", () => {
   it("asks to replace a file that exists", async () => {
     await uploadDocument("a1", new File(["x"], "id.pdf"), true);
     expect(adapter.mock.calls[0][0].params).toEqual({ replace: true });
+  });
+
+  it("reports the share of the file sent as it uploads", async () => {
+    adapter.mockImplementation(async (config) => {
+      config.onUploadProgress?.(progressEvent({ loaded: 1, total: 4, progress: 0.25 }));
+      config.onUploadProgress?.(progressEvent({ loaded: 4, total: 4, progress: 1 }));
+      return { data: null, status: 200, statusText: "200", headers: {}, config };
+    });
+    const shares: number[] = [];
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false, (share) => shares.push(share));
+    expect(shares).toEqual([0.25, 1]);
+  });
+
+  it("reports no share when the size of the upload is unknown", async () => {
+    adapter.mockImplementation(async (config) => {
+      config.onUploadProgress?.(progressEvent({ loaded: 1, lengthComputable: false }));
+      return { data: null, status: 200, statusText: "200", headers: {}, config };
+    });
+    const shares: number[] = [];
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false, (share) => shares.push(share));
+    expect(shares).toEqual([]);
   });
 
   it("deletes a file by its name as one encoded path segment", async () => {
