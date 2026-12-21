@@ -79,6 +79,18 @@ public isolated function documentsLink(string careersUrl, int candidateVacancyId
     return string `${base}/applications/${candidateVacancyId}#documents`;
 }
 
+# The sent onboarding email as the new joiner sees it in the Careers app: the subject, the body and the names of
+# the files attached. To and cc are left out, since cc names People Ops staff.
+#
+# + sent - The email as it was sent
+# + return - What the Careers app shows
+public isolated function candidateOnboardingEmail(OnboardingEmail sent) returns CandidateOnboardingEmail => {
+    subject: sent.subject,
+    body: sent.body,
+    attachments: from OnboardingAttachment attachment in sent.attachments
+        select attachment.name
+};
+
 # Each hiring country's name by its code, from the active hiring locations. A country with a blank name is left out.
 #
 # + countries - The hiring countries

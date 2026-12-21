@@ -191,3 +191,27 @@ isolated function testTheRecruiterIsAddedAfterTheTemplatesCc() returns error? {
         template(cc = "offers@example.com", recruiter = " recruiter@example.com "), FILES, 2026, "");
     test:assertEquals(email.cc, ["offers@example.com", "recruiter@example.com"]);
 }
+
+@test:Config {}
+isolated function testTheCandidateSeesTheSentEmailWithoutItsAddresses() {
+    OnboardingEmail sent = {
+        candidateVacancyId: 42,
+        to: "nimal@example.com",
+        cc: ["offers@example.com", "recruiter@example.com"],
+        subject: "Welcome Aboard - Nimal Perera",
+        body: "<p>Dear Nimal,</p>",
+        attachments: [{name: "HR profiles template.docx", size: 979}, {name: "New Joinee Information.xlsx", size: 1637}]
+    };
+    CandidateOnboardingEmail expected = {
+        subject: "Welcome Aboard - Nimal Perera",
+        body: "<p>Dear Nimal,</p>",
+        attachments: ["HR profiles template.docx", "New Joinee Information.xlsx"]
+    };
+    test:assertEquals(candidateOnboardingEmail(sent), expected);
+}
+
+@test:Config {}
+isolated function testAnEmailWithNoAttachmentsListsNone() {
+    OnboardingEmail sent = {candidateVacancyId: 42, to: "", cc: [], subject: "Welcome", body: "<p>Hi</p>", attachments: []};
+    test:assertEquals(candidateOnboardingEmail(sent).attachments, []);
+}

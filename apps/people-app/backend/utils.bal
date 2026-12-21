@@ -1652,6 +1652,31 @@ isolated function candidateDocumentsOrError(int candidateVacancyId)
     return found;
 }
 
+# The onboarding email a new joiner was sent, as the Careers app shows it to them.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The email, 404 when it isn't sent yet, or 500
+isolated function candidateOnboardingEmailOrError(int candidateVacancyId)
+        returns onboarding:CandidateOnboardingEmail|http:NotFound|http:InternalServerError {
+    database:RecruitOnboardingEmail|error? saved = database:getRecruitOnboardingEmail(candidateVacancyId);
+    if saved is error {
+        string customError = "Error getting the sent onboarding email";
+        log:printError(customError, saved, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    // A draft is HR's work in progress, never the candidate's to read.
+    if saved is () || saved.status != database:ONBOARDING_EMAIL_SENT {
+        return <http:NotFound>{body: {message: "The onboarding email hasn't been sent yet"}};
+    }
+    onboarding:OnboardingEmail|error sent = saved.onboardingEmail.cloneWithType();
+    if sent is error {
+        string customError = "Error reading the sent onboarding email";
+        log:printError(customError, sent, candidateVacancyId = candidateVacancyId);
+        return <http:InternalServerError>{body: {message: customError}};
+    }
+    return onboarding:candidateOnboardingEmail(sent);
+}
+
 # The personal details a new joiner saved.
 #
 # + saved - What is saved for the new joiner

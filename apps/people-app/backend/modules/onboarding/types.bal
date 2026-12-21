@@ -73,6 +73,16 @@ public type OnboardingEmailView record {|
     string[] debugRecipients;
 |};
 
+# The onboarding email a new joiner was sent, as the Careers app shows it to them. The addresses are left out.
+public type CandidateOnboardingEmail record {|
+    # Subject line, plain text
+    string subject;
+    # HTML body, as sent
+    string body;
+    # The names of the files attached
+    string[] attachments;
+|};
+
 # What HR edits in an onboarding email template.
 public type OnboardingEmailTemplateContent record {|
     # Subject line, plain text on one line

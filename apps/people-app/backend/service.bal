@@ -1925,6 +1925,39 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         return <http:Ok>{body: found, headers: {"Cache-Control": "no-store, private"}};
     }
 
+    # The onboarding email a candidate was sent, for the Careers app: its subject, body and the names of the
+    # files attached, as they went out. To and cc are left out.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The email, or 404 when the application isn't a new joiner, isn't the candidate's, or the email
+    # isn't sent yet
+    resource function get careers/new\-joiners/[int candidateVacancyId]/onboarding\-email(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        onboarding:CandidateOnboardingEmail|http:NotFound|http:InternalServerError email =
+            candidateOnboardingEmailOrError(candidateVacancyId);
+        if email !is onboarding:CandidateOnboardingEmail {
+            return email;
+        }
+        // It carries the candidate's name, so it is not for a shared cache or the browser's history.
+        return <http:Ok>{body: email, headers: {"Cache-Control": "no-store, private"}};
+    }
+
     # Saves a candidate's personal details. Required fields may be empty until they mark it complete.
     #
     # + ctx - Request context
