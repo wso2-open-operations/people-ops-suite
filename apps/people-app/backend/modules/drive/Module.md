@@ -27,7 +27,9 @@ with "Google Drive is not configured".
   Those four are shown with `.pdf` added to the name (unless it already ends in `.pdf`), with size 0, and
   `readFile` exports them as PDF.
 - **Same names.** Drive allows two files with the same name. `filesNamed` gives every match, the newest
-  first; `uploadFile` never replaces one.
+  first; `uploadFile` never replaces one. After an upload, `trashReplaced` moves the older files of that
+  name to trash. It carries on past one that won't go and returns why, rather than failing, because the
+  new file is already in.
 - **Uploads** use Drive's resumable upload. The first request carries the name and the folder, so the file
   never lands anywhere else first; the second carries the bytes. The upload address Drive returns must be
   on `https://www.googleapis.com/upload/`.

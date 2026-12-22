@@ -195,6 +195,28 @@ public isolated function filesNamed(DriveFile[] files, string name) returns Driv
     order by file.modifiedTime descending
     select file;
 
+# Move to trash every file with this name except the one that replaced them. It carries on past one
+# that won't go, and gives back why, rather than failing: the new file is already in.
+#
+# + files - The folder's files from before the new one went in
+# + name - The name, as shown
+# + keepId - The file that replaced them
+# + trashFile - Moves one file to trash; Drive's trash unless given
+# + return - Why each file that stayed couldn't be trashed, or none
+public isolated function trashReplaced(DriveFile[] files, string name, string keepId,
+        isolated function (string id) returns error? trashFile = trash) returns error[] {
+    error[] failures = [];
+    foreach DriveFile file in filesNamed(files, name) {
+        if file.id != keepId {
+            error? trashed = trashFile(file.id);
+            if trashed is error {
+                failures.push(trashed);
+            }
+        }
+    }
+    return failures;
+}
+
 isolated function isConfigured() returns boolean =>
     driveConfig.clientId != "" && driveConfig.clientSecret != "" && driveConfig.refreshToken != "";
 

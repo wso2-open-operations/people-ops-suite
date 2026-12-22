@@ -90,6 +90,20 @@ isolated function testFilesNamedFindsEveryMatchNewestFirst() {
 }
 
 @test:Config {}
+isolated function testTrashReplacedCarriesOnPastAFileThatWontGo() {
+    // An upload replaced a Google Doc shown as Guide.pdf and an older Guide.pdf; neither will go to trash
+    DriveFile doc = {id: "doc", name: "Guide.pdf", size: 0, contentType: "application/pdf", modifiedTime: "2026-12-02T00:00:00.000Z", exported: true};
+    DriveFile older = listed("older", "Guide.pdf", "2026-12-01T00:00:00.000Z");
+    DriveFile other = listed("other", "Other.pdf", "2026-12-01T00:00:00.000Z");
+    DriveFile[] before = [older, other, doc];
+    isolated function (string id) returns error? refuse = isolated function(string id) returns error? => error(id);
+    // Each one it tried comes back, so both were tried; the new file and other names were left alone
+    test:assertEquals(trashReplaced(before, "Guide.pdf", "new", refuse).map(e => e.message()), ["doc", "older"]);
+    isolated function (string id) returns error? accept = isolated function(string id) returns error? => ();
+    test:assertEquals(trashReplaced(before, "Guide.pdf", "new", accept).length(), 0);
+}
+
+@test:Config {}
 isolated function testUploadMetadataPutsTheFileInItsFolder() {
     test:assertEquals(uploadMetadata("abc", "a.pdf", "application/pdf"),
             {name: "a.pdf", parents: ["abc"], mimeType: "application/pdf"});

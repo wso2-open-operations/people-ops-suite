@@ -2060,9 +2060,11 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
                 }
                 fail newId;
             }
-            // Only once the new file is in, so a failed upload never loses the old one.
-            if exists {
-                check trashNamed(existing, file.name, newId);
+            // Only once the new file is in, so a failed upload never loses the old one. One that won't go
+            // to trash is logged and stays: the upload has happened, so it commits.
+            foreach error failure in drive:trashReplaced(existing, file.name, newId) {
+                log:printError("Couldn't move a replaced documents file to trash", failure,
+                        candidateVacancyId = candidateVacancyId);
             }
             check commit;
         } on fail error failure {

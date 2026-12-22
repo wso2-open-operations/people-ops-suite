@@ -1954,7 +1954,8 @@ transactional isolated function documentsFolder(int candidateVacancyId, string? 
 }
 
 # Save a file in a template's folder, making the folder on its first file. The new file goes in
-# first; only then do the files it replaces go to trash, so a failed upload never loses one.
+# first; only then do the files it replaces go to trash, so a failed upload never loses one. One that
+# won't go to trash is logged and stays, rather than failing a save that has happened.
 #
 # + row - The template
 # + existing - The files in its folder before the upload
@@ -1965,7 +1966,9 @@ isolated function saveTemplateFile(database:OnboardingEmailTemplateRow row, driv
         UploadedFile file, string contentType) returns string|error {
     string folder = check templateFolder(row);
     string uploaded = check drive:uploadFile(folder, file.name, file.content, contentType);
-    check trashNamed(existing, file.name, uploaded);
+    foreach error failure in drive:trashReplaced(existing, file.name, uploaded) {
+        log:printError("Couldn't move a replaced template file to trash", failure, templateId = row.id);
+    }
     return folder;
 }
 
@@ -1973,13 +1976,10 @@ isolated function saveTemplateFile(database:OnboardingEmailTemplateRow row, driv
 #
 # + files - The folder's files
 # + name - The name, as shown
-# + keepId - A file to leave, such as the one that replaces them
 # + return - An error when one can't be trashed
-isolated function trashNamed(drive:DriveFile[] files, string name, string? keepId = ()) returns error? {
+isolated function trashNamed(drive:DriveFile[] files, string name) returns error? {
     foreach drive:DriveFile file in drive:filesNamed(files, name) {
-        if file.id != keepId {
-            check drive:trash(file.id);
-        }
+        check drive:trash(file.id);
     }
 }
 
