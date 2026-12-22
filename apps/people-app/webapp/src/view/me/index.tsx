@@ -2050,9 +2050,17 @@ export default function Me({
                                   mb: 2,
                                 }}
                               >
-                                <Typography sx={{ fontWeight: 600 }}>
-                                  Emergency Contacts (
-                                  {values.emergencyContacts?.length ?? 0}/4)
+                                <Typography
+                                  variant="h6"
+                                  sx={{ fontWeight: 600 }}
+                                >
+                                  Emergency Contact
+                                </Typography>
+                                <Typography
+                                  variant="body2"
+                                  color="text.secondary"
+                                >
+                                  {values.emergencyContacts?.length ?? 0}/4
                                 </Typography>
                               </Box>
 
@@ -2111,9 +2119,17 @@ export default function Me({
                                       mb: 2,
                                     }}
                                   >
-                                    <Typography sx={{ fontWeight: 600 }}>
-                                      Emergency Contacts (
-                                      {values.emergencyContacts?.length ?? 0}/4)
+                                    <Typography
+                                      variant="h6"
+                                      sx={{ fontWeight: 600 }}
+                                    >
+                                      Emergency Contact
+                                    </Typography>
+                                    <Typography
+                                      variant="body2"
+                                      color="text.secondary"
+                                    >
+                                      {values.emergencyContacts?.length ?? 0}/4
                                     </Typography>
                                   </Box>
 
