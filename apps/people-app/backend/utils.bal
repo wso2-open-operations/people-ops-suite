@@ -17,10 +17,10 @@ import people.ats;
 import people.authorization;
 import people.database;
 import people.documents;
+import people.drive;
 import people.email;
 import people.onboarding;
 import people.promotion;
-import people.storage;
 
 import ballerina/data.csv;
 import ballerina/http;
@@ -1340,7 +1340,7 @@ isolated function buildOnboardingEmail(int candidateVacancyId)
         return <http:NotFound>{body: {message: onboarding:missingTemplateMessage(countryCode, joiner.employmentType)}};
     }
 
-    storage:StoredFile[]|error files = storage:listFiles(template.documentLink);
+    drive:DriveFile[]|error files = folderFiles(template.documentLink);
     if files is error {
         string customError = "Error reading the onboarding email's attachments";
         log:printError(customError, files, candidateVacancyId = candidateVacancyId);
@@ -1462,10 +1462,10 @@ isolated function unsentViewOrError(int candidateVacancyId, onboarding:Onboardin
 #
 # + files - The files in the template's folder
 # + return - The attachments, or an error when a file can't be read
-isolated function readAttachments(storage:StoredFile[] files) returns email:EmailAttachment[]|error {
+isolated function readAttachments(drive:DriveFile[] files) returns email:EmailAttachment[]|error {
     email:EmailAttachment[] attachments = [];
-    foreach storage:StoredFile file in files {
-        attachments.push({contentName: file.name, contentType: file.contentType, attachment: check storage:readFile(file.path)});
+    foreach drive:DriveFile file in files {
+        attachments.push({contentName: file.name, contentType: file.contentType, attachment: check drive:readFile(file)});
     }
     return attachments;
 }
@@ -1631,8 +1631,8 @@ isolated function candidateDocuments(int candidateVacancyId) returns documents:C
     }
     documents:PersonalDetails? personalDetails = saved is () ? () : check savedPersonalDetails(saved);
     documents:DocumentFile[] files = [];
-    foreach storage:StoredFile file in check storage:listDocuments(candidateVacancyId) {
-        files.push({name: file.name, size: file.size, uploadedOn: check documents:uploadedOn(file.lastModified)});
+    foreach drive:DriveFile file in check folderFiles(saved?.documentsFolder) {
+        files.push({name: file.name, size: file.size, uploadedOn: check documents:uploadedOn(file.modifiedTime)});
     }
     return {status, personalDetails, files};
 }
@@ -1875,7 +1875,7 @@ isolated function templateViewOrError(int id)
     if row is () {
         return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
     }
-    storage:StoredFile[]|error files = storage:listFiles(row.documentLink);
+    drive:DriveFile[]|error files = folderFiles(row.documentLink);
     if files is error {
         string customError = "Error getting the onboarding email template's files";
         log:printError(customError, files, id = id);
@@ -1883,3 +1883,120 @@ isolated function templateViewOrError(int id)
     }
     return onboarding:templateView(row, files);
 }
+
+# The files in a Google Drive folder, or none while there is no folder yet.
+#
+# + link - The folder's link, or () when it has not been made
+# + return - The files, or an error
+isolated function folderFiles(string? link) returns drive:DriveFile[]|error {
+    if link is string {
+        return drive:listFiles(link);
+    }
+    return [];
+}
+
+# A new joiner's uploaded files.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - The files, none while they have no folder, or an error
+isolated function candidateFiles(int candidateVacancyId) returns drive:DriveFile[]|error {
+    database:RecruitDocuments? saved = check database:getRecruitDocuments(candidateVacancyId);
+    return folderFiles(saved?.documentsFolder);
+}
+
+# A template's Google Drive folder, made and saved when it gets its first file. If another upload
+# saved a folder first, that one is used, and the one made here goes to trash.
+#
+# + row - The template
+# + return - The folder's link, or an error
+isolated function templateFolder(database:OnboardingEmailTemplateRow row) returns string|error {
+    string? saved = row.documentLink;
+    if saved is string {
+        return saved;
+    }
+    if onboarding:templatesDriveId == "" {
+        return error(DRIVE_NOT_CONFIGURED);
+    }
+    string made = check drive:createFolder(onboarding:templatesDriveId,
+            onboarding:templateFolderName(row.countryCode, row.employmentType));
+    if check database:setOnboardingEmailTemplateFolder(row.id, made) {
+        return made;
+    }
+    error? trashed = trashFolder(made);
+    if trashed is error {
+        log:printError("Couldn't move an unused template folder to trash", trashed, id = row.id);
+    }
+    database:OnboardingEmailTemplateRow? current = check database:getOnboardingEmailTemplateById(row.id);
+    string? link = current?.documentLink;
+    if link is string {
+        return link;
+    }
+    return error(string `Onboarding email template ${row.id} is gone`);
+}
+
+# A new joiner's Google Drive folder, made and saved on their first upload. Called while
+# `lockOpenDocuments` holds their row, so two uploads can't both make one.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + saved - The folder's link as saved, or ()
+# + return - The folder's link, or an error
+transactional isolated function documentsFolder(int candidateVacancyId, string? saved) returns string|error {
+    if saved is string {
+        return saved;
+    }
+    if onboarding:documentsDriveId == "" {
+        return error(DRIVE_NOT_CONFIGURED);
+    }
+    // Named by the application ID only, so no personal details show in the drive.
+    string made = check drive:createFolder(onboarding:documentsDriveId, candidateVacancyId.toString());
+    check database:setRecruitDocumentsFolder(candidateVacancyId, made);
+    return made;
+}
+
+# Save a file in a template's folder, making the folder on its first file. The new file goes in
+# first; only then do the files it replaces go to trash, so a failed upload never loses one.
+#
+# + row - The template
+# + existing - The files in its folder before the upload
+# + file - The upload
+# + contentType - The file's content type
+# + return - The folder's link, or an error
+isolated function saveTemplateFile(database:OnboardingEmailTemplateRow row, drive:DriveFile[] existing,
+        UploadedFile file, string contentType) returns string|error {
+    string folder = check templateFolder(row);
+    string uploaded = check drive:uploadFile(folder, file.name, file.content, contentType);
+    check trashNamed(existing, file.name, uploaded);
+    return folder;
+}
+
+# Move every file with this name to Drive's trash. Drive allows two files with the same name.
+#
+# + files - The folder's files
+# + name - The name, as shown
+# + keepId - A file to leave, such as the one that replaces them
+# + return - An error when one can't be trashed
+isolated function trashNamed(drive:DriveFile[] files, string name, string? keepId = ()) returns error? {
+    foreach drive:DriveFile file in drive:filesNamed(files, name) {
+        if file.id != keepId {
+            check drive:trash(file.id);
+        }
+    }
+}
+
+# Move every file with this name in a folder to Drive's trash. With no folder, there is nothing to
+# trash.
+#
+# + folder - The folder's link, or ()
+# + name - The name, as shown
+# + return - An error when one can't be trashed
+isolated function trashFilesNamed(string? folder, string name) returns error? {
+    if folder is string {
+        check trashNamed(check drive:listFiles(folder), name);
+    }
+}
+
+# Move a whole folder to Drive's trash.
+#
+# + link - The folder's link
+# + return - An error when it can't be trashed
+isolated function trashFolder(string link) returns error? => drive:trash(check drive:folderId(link));

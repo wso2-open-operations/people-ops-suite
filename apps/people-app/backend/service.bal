@@ -18,11 +18,11 @@ import people.ats;
 import people.authorization;
 import people.database;
 import people.documents;
+import people.drive;
 import people.email;
 import people.onboarding;
 import people.promotion;
 import people.qr;
-import people.storage;
 import people.wso2_coin;
 
 // Temporarily disabled together with the Asgardeo/SCIM provisioning blocks in the onboarding
@@ -1434,7 +1434,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         }
         onboarding:OnboardingEmailTemplateListItem[] items = [];
         foreach database:OnboardingEmailTemplateSummary summary in summaries {
-            storage:StoredFile[]|error files = storage:listFiles(summary.documentLink);
+            drive:DriveFile[]|error files = folderFiles(summary.documentLink);
             if files is error {
                 log:printError(customError, files, id = summary.id);
                 return <http:InternalServerError>{body: {message: customError}};
@@ -1564,7 +1564,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return <http:BadRequest>{body: {message: string `No ATS requisition uses the employment type "${employmentType}".`}};
         }
         int|error id = database:addOnboardingEmailTemplate(countryCode, employmentType,
-                storage:templateFolder(countryCode, employmentType), onboarding:templateFields(content), userInfo.email);
+                onboarding:templateFields(content), userInfo.email);
         if id is database:DuplicateOnboardingEmailTemplateError {
             return <http:Conflict>{body: {message: string `There's already an onboarding email for ${countryCode} ${employmentType} offers.`}};
         }
@@ -1673,25 +1673,14 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if row.version != version {
             return <http:Conflict>{body: {message: TEMPLATE_STALE}};
         }
-        int|error sharing = database:countOnboardingEmailTemplatesInFolder(row.documentLink);
-        if sharing is error {
-            log:printError(customError, sharing, id = id);
-            return <http:InternalServerError>{body: {message: customError}};
-        }
-        if sharing == 1 {
-            string filesError = "Couldn't delete the template's files. Nothing else was changed; try again.";
-            storage:StoredFile[]|error files = storage:listFiles(row.documentLink);
-            if files is error {
-                log:printError(filesError, files, id = id);
+        string? folder = row.documentLink;
+        if folder is string {
+            // The whole folder goes to Drive's trash, where a manager of the drive can restore it.
+            error? trashed = trashFolder(folder);
+            if trashed is error {
+                string filesError = "Couldn't delete the template's files. Nothing else was changed; try again.";
+                log:printError(filesError, trashed, id = id);
                 return <http:InternalServerError>{body: {message: filesError}};
-            }
-            foreach storage:StoredFile file in files {
-                error? deleted = storage:deleteTemplateFile(row.documentLink, file.name);
-                if deleted is error {
-                    string partial = "Couldn't delete all of the template's files. Some may already be deleted; try again.";
-                    log:printError(partial, deleted, id = id);
-                    return <http:InternalServerError>{body: {message: partial}};
-                }
             }
         }
         boolean|error removed = database:deleteOnboardingEmailTemplate(id, version);
@@ -1750,7 +1739,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             log:printWarn("Unauthorized attempt to read an onboarding email template's file", invokerEmail = userInfo.email);
             return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
         }
-        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
             return <http:NotFound>{body: {message: "File not found"}};
         }
         string name = path[0];
@@ -1763,16 +1752,18 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if row is () {
             return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
         }
-        storage:StoredFile[]|error stored = storage:listFiles(row.documentLink);
+        drive:DriveFile[]|error stored = folderFiles(row.documentLink);
         if stored is error {
             log:printError(customError, stored, id = id);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        // Only a file the list shows is read, so a missing file is a 404 and not a storage error.
-        if stored.filter(file => file.name == name).length() == 0 {
+        // Only a file the list shows is read, so a missing file is a 404 and not a Drive error. Of two
+        // files with the same name, the newest is read.
+        drive:DriveFile[] named = drive:filesNamed(stored, name);
+        if named.length() == 0 {
             return <http:NotFound>{body: {message: "File not found"}};
         }
-        byte[]|error content = storage:readFile(row.documentLink + name);
+        byte[]|error content = drive:readFile(named[0]);
         if content is error {
             log:printError(customError, content, id = id);
             return <http:InternalServerError>{body: {message: customError}};
@@ -1806,7 +1797,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return uploaded;
         }
         UploadedFile file = uploaded;
-        string? nameProblem = storage:documentNameProblem(file.name);
+        string? nameProblem = documents:documentNameProblem(file.name);
         if nameProblem is string {
             return <http:BadRequest>{body: {message: nameProblem}};
         }
@@ -1823,7 +1814,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if row is () {
             return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
         }
-        storage:StoredFile[]|error existing = storage:listFiles(row.documentLink);
+        drive:DriveFile[]|error existing = folderFiles(row.documentLink);
         if existing is error {
             log:printError(customError, existing, id = id);
             return <http:InternalServerError>{body: {message: customError}};
@@ -1835,12 +1826,12 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             }
             return <http:BadRequest>{body: {message: problem.message}};
         }
-        error? written = storage:writeTemplateFile(row.documentLink, file.name, file.content, contentType);
+        string|error written = saveTemplateFile(row, existing, file, contentType);
         if written is error {
             log:printError(customError, written, id = id);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        storage:StoredFile[]|error changed = storage:listFiles(row.documentLink);
+        drive:DriveFile[]|error changed = folderFiles(written);
         if changed is error {
             log:printError(customError, changed, id = id);
             return <http:InternalServerError>{body: {message: customError}};
@@ -1867,7 +1858,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             log:printWarn("Unauthorized attempt to delete an onboarding email template's file", invokerEmail = userInfo.email);
             return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
         }
-        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
             return <http:NotFound>{body: {message: "File not found"}};
         }
         string name = path[0];
@@ -1880,12 +1871,12 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if row is () {
             return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
         }
-        error? deleted = storage:deleteTemplateFile(row.documentLink, name);
+        error? deleted = trashFilesNamed(row.documentLink, name);
         if deleted is error {
             log:printError(customError, deleted, id = id);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        storage:StoredFile[]|error changed = storage:listFiles(row.documentLink);
+        drive:DriveFile[]|error changed = folderFiles(row.documentLink);
         if changed is error {
             log:printError(customError, changed, id = id);
             return <http:InternalServerError>{body: {message: customError}};
@@ -2034,7 +2025,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return uploaded;
         }
         UploadedFile file = uploaded;
-        string? nameProblem = storage:documentNameProblem(file.name);
+        string? nameProblem = documents:documentNameProblem(file.name);
         if nameProblem is string {
             return <http:BadRequest>{body: {message: nameProblem}};
         }
@@ -2045,8 +2036,8 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
 
         // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
         transaction {
-            _ = check lockOpenDocuments(candidateVacancyId);
-            storage:StoredFile[] existing = check storage:listDocuments(candidateVacancyId);
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
+            drive:DriveFile[] existing = check folderFiles(locked.documentsFolder);
             boolean exists = existing.map(stored => stored.name).indexOf(file.name) !is ();
             if exists && !replace {
                 fail error DocumentsChangeError(string `A file named ${file.name} already exists`,
@@ -2056,7 +2047,23 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
                 fail error DocumentsChangeError(documents:FILE_COUNT_MESSAGE, status = http:STATUS_BAD_REQUEST);
             }
             check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
-            check storage:writeDocument(candidateVacancyId, file.name, file.content, contentType);
+            string folder = check documentsFolder(candidateVacancyId, locked.documentsFolder);
+            string|error newId = drive:uploadFile(folder, file.name, file.content, contentType);
+            if newId is error {
+                // The rollback forgets a folder made just now, so it goes to trash rather than stay empty.
+                if locked.documentsFolder is () {
+                    error? trashed = trashFolder(folder);
+                    if trashed is error {
+                        log:printError("Couldn't move an unused documents folder to trash", trashed,
+                                candidateVacancyId = candidateVacancyId);
+                    }
+                }
+                fail newId;
+            }
+            // Only once the new file is in, so a failed upload never loses the old one.
+            if exists {
+                check trashNamed(existing, file.name, newId);
+            }
             check commit;
         } on fail error failure {
             return refusedDocumentsChange(candidateVacancyId, failure);
@@ -2096,16 +2103,16 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
             return joiner;
         }
         // No file can have a name the upload refuses.
-        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
             return <http:NotFound>{body: {message: "File not found"}};
         }
         string name = path[0];
 
         // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
         transaction {
-            _ = check lockOpenDocuments(candidateVacancyId);
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
             check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
-            check storage:deleteDocument(candidateVacancyId, name);
+            check trashFilesNamed(locked.documentsFolder, name);
             check commit;
         } on fail error failure {
             return refusedDocumentsChange(candidateVacancyId, failure);
@@ -2144,7 +2151,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         transaction {
             database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
             if locked.status != documents:READY {
-                storage:StoredFile[] files = check storage:listDocuments(candidateVacancyId);
+                drive:DriveFile[] files = check folderFiles(locked.documentsFolder);
                 string? missing = documents:missingForComplete(check savedPersonalDetails(locked), files.length());
                 if missing is string {
                     fail error DocumentsChangeError(missing, status = http:STATUS_BAD_REQUEST);
@@ -2211,21 +2218,23 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if denied !is () {
             return denied;
         }
-        if path.length() != 1 || storage:documentNameProblem(path[0]) is string {
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
             return <http:NotFound>{body: {message: "File not found"}};
         }
         string name = path[0];
-        storage:StoredFile[]|error stored = storage:listDocuments(candidateVacancyId);
+        drive:DriveFile[]|error stored = candidateFiles(candidateVacancyId);
         if stored is error {
             string customError = "Error getting the file";
             log:printError(customError, stored, candidateVacancyId = candidateVacancyId);
             return <http:InternalServerError>{body: {message: customError}};
         }
-        // Only a file the list shows is read, so a missing file is a 404 and not a storage error.
-        if stored.filter(file => file.name == name).length() == 0 {
+        // Only a file the list shows is read, so a missing file is a 404 and not a Drive error. Of two
+        // files with the same name, the newest is read.
+        drive:DriveFile[] named = drive:filesNamed(stored, name);
+        if named.length() == 0 {
             return <http:NotFound>{body: {message: "File not found"}};
         }
-        byte[]|error content = storage:readDocument(candidateVacancyId, name);
+        byte[]|error content = drive:readFile(named[0]);
         if content is error {
             string customError = "Error getting the file";
             log:printError(customError, content, candidateVacancyId = candidateVacancyId);

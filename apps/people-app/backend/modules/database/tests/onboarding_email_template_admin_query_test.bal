@@ -82,18 +82,11 @@ isolated function testHiringCountriesAreSortedByName() {
 
 @test:Config {}
 isolated function testTemplateAddSetsBothAudits() {
-    sql:ParameterizedQuery query = addOnboardingEmailTemplateQuery("LK", "Internship", "LK/Internship/",
+    sql:ParameterizedQuery query = addOnboardingEmailTemplateQuery("LK", "Internship",
             {subject: "Hi", template: "<p>Hi</p>", cc: (), recruiter: ()}, "admin@example.com");
     test:assertTrue(templateFlat(query).includes("created_by, updated_by"), templateFlat(query));
     int audits = (from sql:Value value in query.insertions
         where value == "admin@example.com"
         select value).length();
     test:assertEquals(audits, 2);
-}
-
-@test:Config {}
-isolated function testTemplatesInAFolderAreCounted() {
-    sql:ParameterizedQuery query = countOnboardingEmailTemplatesInFolderQuery("LK/Internship/");
-    test:assertTrue(templateFlat(query).includes("COUNT(*)"), templateFlat(query));
-    test:assertEquals(query.insertions, ["LK/Internship/"]);
 }

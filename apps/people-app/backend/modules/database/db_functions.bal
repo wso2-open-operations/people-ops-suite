@@ -2172,14 +2172,13 @@ public isolated function getOnboardingEmailTemplateById(int id) returns Onboardi
 #
 # + countryCode - Offer country code
 # + employmentType - Employment type
-# + documentLink - Folder in the blob container
 # + fields - Subject, body, cc and recruiter
 # + createdBy - Email of the admin adding it
 # + return - ID of the new template, DuplicateOnboardingEmailTemplateError when the pair exists, or an error
-public isolated function addOnboardingEmailTemplate(string countryCode, string employmentType, string documentLink,
+public isolated function addOnboardingEmailTemplate(string countryCode, string employmentType,
         OnboardingEmailTemplateFields fields, string createdBy) returns int|error {
     sql:ExecutionResult|error result = databaseClient->execute(
-        addOnboardingEmailTemplateQuery(countryCode, employmentType, documentLink, fields, createdBy));
+        addOnboardingEmailTemplateQuery(countryCode, employmentType, fields, createdBy));
     if result is sql:DatabaseError && result.detail().errorCode == MYSQL_DUPLICATE_ENTRY_ERROR_CODE {
         return error DuplicateOnboardingEmailTemplateError(
             "An onboarding email for this country and employment type already exists.");
@@ -2214,12 +2213,14 @@ public isolated function deleteOnboardingEmailTemplate(int id, string version) r
     return result.affectedRowCount > 0;
 }
 
-# Count the templates that use a blob folder.
+# Save a template's Google Drive folder link, if it has none yet. Its version stays as it was.
 #
-# + documentLink - Folder in the blob container
-# + return - The number of templates, or an error
-public isolated function countOnboardingEmailTemplatesInFolder(string documentLink) returns int|error {
-    return databaseClient->queryRow(countOnboardingEmailTemplatesInFolderQuery(documentLink));
+# + id - Template ID
+# + link - The folder's link
+# + return - True when it was saved; false when the template already has a folder or is gone; or an error
+public isolated function setOnboardingEmailTemplateFolder(int id, string link) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(setOnboardingEmailTemplateFolderQuery(id, link));
+    return result.affectedRowCount == 1;
 }
 
 # List the countries of the active hiring locations, each with its location's name.
@@ -2379,6 +2380,15 @@ public transactional isolated function savePersonalDetails(int candidateVacancyI
     check changeOneDocumentsRow(candidateVacancyId, savePersonalDetailsQuery(candidateVacancyId, details, updatedBy));
 }
 
+# Save a new joiner's Google Drive folder link. Called while their row is locked, before any upload.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + link - The folder's link
+# + return - An error when it can't be saved, including when they already have a folder
+public transactional isolated function setRecruitDocumentsFolder(int candidateVacancyId, string link) returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, setRecruitDocumentsFolderQuery(candidateVacancyId, link));
+}
+
 # Put a new joiner's documents in progress.
 #
 # + candidateVacancyId - ATS application ID of the new joiner
@@ -2458,6 +2468,7 @@ isolated function toRecruitDocuments(RecruitDocumentsRow row) returns RecruitDoc
         personalDetails: text is string ? check text.fromJsonString() : (),
         status: row.status,
         verifiedBy: row.verifiedBy,
-        verifiedOn: row.verifiedOn
+        verifiedOn: row.verifiedOn,
+        documentsFolder: row.documentsFolder
     };
 }

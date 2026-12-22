@@ -3529,16 +3529,28 @@ isolated function getOnboardingEmailTemplateByIdQuery(int id) returns sql:Parame
 #
 # + countryCode - Offer country code
 # + employmentType - Employment type
-# + documentLink - Folder in the blob container
 # + fields - Subject, body, cc and recruiter
 # + createdBy - Email of the admin adding it
-# + return - Insert query
-isolated function addOnboardingEmailTemplateQuery(string countryCode, string employmentType, string documentLink,
+# + return - Insert query. The folder link stays NULL until the template gets its first file.
+isolated function addOnboardingEmailTemplateQuery(string countryCode, string employmentType,
         OnboardingEmailTemplateFields fields, string createdBy) returns sql:ParameterizedQuery =>
     `INSERT INTO onboarding_email_templates
-        (country_code, employment_type, subject, template, document_link, cc, recruiter, created_by, updated_by)
-     VALUES (${countryCode}, ${employmentType}, ${fields.subject}, ${fields.template}, ${documentLink},
+        (country_code, employment_type, subject, template, cc, recruiter, created_by, updated_by)
+     VALUES (${countryCode}, ${employmentType}, ${fields.subject}, ${fields.template},
         ${fields.cc}, ${fields.recruiter}, ${createdBy}, ${createdBy})`;
+
+# Save a template's Google Drive folder link, if it has none yet.
+#
+# `updated_on` is assigned to itself because MySQL does not move a column the UPDATE sets: the
+# template's version stays, so an admin who has it open can still save it.
+#
+# + id - Template ID
+# + link - The folder's link
+# + return - Update query
+isolated function setOnboardingEmailTemplateFolderQuery(int id, string link) returns sql:ParameterizedQuery =>
+    `UPDATE onboarding_email_templates
+     SET document_link = ${link}, updated_on = updated_on
+     WHERE id = ${id} AND document_link IS NULL`;
 
 # Change an onboarding email template, if nobody has changed it since `version`.
 #
@@ -3569,13 +3581,6 @@ isolated function updateOnboardingEmailTemplateQuery(int id, string version, Onb
 isolated function deleteOnboardingEmailTemplateQuery(int id, string version) returns sql:ParameterizedQuery =>
     `DELETE FROM onboarding_email_templates
      WHERE id = ${id} AND updated_on = ${version}`;
-
-# Count the templates that use a blob folder.
-#
-# + documentLink - Folder in the blob container
-# + return - Parameterized query returning the count
-isolated function countOnboardingEmailTemplatesInFolderQuery(string documentLink) returns sql:ParameterizedQuery =>
-    `SELECT COUNT(*) FROM onboarding_email_templates WHERE document_link = ${documentLink}`;
 
 # List the countries of the active hiring locations, each with its location's name.
 #
@@ -3694,9 +3699,20 @@ isolated function getRecruitDocumentsQuery(int candidateVacancyId) returns sql:P
         CAST(personal_details AS CHAR) AS personalDetails,
         documents_status AS status,
         documents_verified_by AS verifiedBy,
-        DATE_FORMAT(documents_verified_on, '%Y-%m-%d %H:%i:%s') AS verifiedOn
+        DATE_FORMAT(documents_verified_on, '%Y-%m-%d %H:%i:%s') AS verifiedOn,
+        documents_folder AS documentsFolder
      FROM recruit
      WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Save a new joiner's Google Drive folder link, if they have none yet.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + link - The folder's link
+# + return - Update query
+isolated function setRecruitDocumentsFolderQuery(int candidateVacancyId, string link) returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_folder = ${link}
+     WHERE candidate_vacancy_id = ${candidateVacancyId} AND documents_folder IS NULL`;
 
 # The documents of one new joiner, locking their row until the transaction ends. NOWAIT makes a
 # second request fail at once while the first holds the row.

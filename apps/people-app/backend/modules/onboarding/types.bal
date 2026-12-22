@@ -35,7 +35,7 @@ public type OnboardingEmail record {|
     string subject;
     # HTML body
     string body;
-    # The files attached, from the template's folder in onboarding storage
+    # The files attached, from the template's Google Drive folder
     OnboardingAttachment[] attachments;
 |};
 

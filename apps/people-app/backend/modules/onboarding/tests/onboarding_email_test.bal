@@ -15,7 +15,7 @@
 // under the License.
 import people.ats;
 import people.database;
-import people.storage;
+import people.drive;
 
 import ballerina/test;
 
@@ -51,9 +51,9 @@ isolated function template(string subject = SUBJECT, string body = BODY, string?
     recruiter
 };
 
-final storage:StoredFile[] & readonly FILES = [
-    {path: "LK/Permanent/HR profiles template.docx", name: "HR profiles template.docx", size: 979, contentType: "application/octet-stream", lastModified: ""},
-    {path: "LK/Permanent/New Joinee Information.xlsx", name: "New Joinee Information.xlsx", size: 1637, contentType: "application/octet-stream", lastModified: ""}
+final drive:DriveFile[] & readonly FILES = [
+    {id: "1", name: "HR profiles template.docx", size: 979, contentType: "application/octet-stream", modifiedTime: "", exported: false},
+    {id: "2", name: "New Joinee Information.xlsx", size: 1637, contentType: "application/octet-stream", modifiedTime: "", exported: false}
 ];
 
 @test:Config {}

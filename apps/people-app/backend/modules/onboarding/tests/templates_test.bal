@@ -14,7 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 import people.ats;
-import people.storage;
+import people.drive;
 
 import ballerina/test;
 import ballerina/time;
@@ -38,8 +38,8 @@ isolated function expectError(OnboardingEmailTemplateContent c, string message) 
     }
 }
 
-isolated function stored(string name, int size) returns storage:StoredFile =>
-    {path: "LK/Permanent/" + name, name, size, contentType: "", lastModified: "Sun, 20 Dec 2026 08:31:15 GMT"};
+isolated function stored(string name, int size) returns drive:DriveFile =>
+    {id: name, name, size, contentType: "", modifiedTime: "2026-12-20T08:31:15.000Z", exported: false};
 
 @test:Config {}
 isolated function testTemplateRefusesUnknownPlaceholders() {
@@ -152,7 +152,7 @@ isolated function testMissingTemplatesCountWaitingJoiners() {
 
 @test:Config {}
 isolated function testTemplateFilesFallBackToNoDateWhenTheDateIsUnreadable() {
-    storage:StoredFile odd = {path: "LK/Permanent/a.pdf", name: "a.pdf", size: 10, contentType: "", lastModified: "yesterday"};
+    drive:DriveFile odd = {id: "a", name: "a.pdf", size: 10, contentType: "", modifiedTime: "yesterday", exported: false};
     test:assertEquals(templateFiles([odd]), [{name: "a.pdf", size: 10, uploadedOn: ""}]);
 }
 
@@ -176,7 +176,7 @@ isolated function testMissingWindowStartsThirtyDaysBack() returns error? {
 
 @test:Config {}
 isolated function testUploadRefusesAnExistingNameUnlessReplacing() {
-    storage:StoredFile[] existing = [stored("a.pdf", 10)];
+    drive:DriveFile[] existing = [stored("a.pdf", 10)];
     test:assertEquals(uploadProblem(existing, "a.pdf", 10, false),
             {kind: "EXISTS", message: "\"a.pdf\" is already attached. Replace it?"});
     test:assertEquals(uploadProblem(existing, "a.pdf", 10, true), ());
@@ -186,7 +186,7 @@ isolated function testUploadRefusesAnExistingNameUnlessReplacing() {
 @test:Config {}
 isolated function testUploadKeepsTheTemplateUnder20MB() {
     int mb = 1048576;
-    storage:StoredFile[] existing = [stored("a", 15 * mb), stored("b", 4 * mb)];
+    drive:DriveFile[] existing = [stored("a", 15 * mb), stored("b", 4 * mb)];
     test:assertEquals(uploadProblem(existing, "c", 2 * mb, false),
             {kind: "TOO_LARGE", message: "A template's files can add up to 20 MB."});
     test:assertEquals(uploadProblem(existing, "b", 5 * mb, true), ());
@@ -200,4 +200,17 @@ isolated function testViewsShapeTheRows() {
             updatedBy: "x@example.com", updatedOn: "2026-12-01 10:00:00"}, 2);
     test:assertEquals(item.cc, ["a@example.com", "b@example.com"]);
     test:assertEquals(item.fileCount, 2);
+}
+
+@test:Config {}
+isolated function testTemplateFolderNameIsCountryAndType() {
+    test:assertEquals(templateFolderName(" LK ", "Permanent "), "LK - Permanent");
+}
+
+@test:Config {}
+isolated function testReplacingCountsEverySameNamedFileAsReplaced() {
+    // Drive allows two files with the same name; replacing one replaces both
+    drive:DriveFile[] existing = [stored("a.pdf", 15000000), stored("a.pdf", 15000000), stored("b.pdf", 4000000)];
+    test:assertEquals(uploadProblem(existing, "a.pdf", 10000000, true), ());
+    test:assertEquals(uploadProblem(existing, "a.pdf", 10000000, false)?.kind, "EXISTS");
 }

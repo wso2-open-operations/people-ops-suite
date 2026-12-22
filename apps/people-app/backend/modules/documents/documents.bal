@@ -26,6 +26,7 @@ final readonly & string[] TITLES = ["Mr", "Mrs", "Miss", "Ms", "Dr", "Prof"];
 final readonly & string[] GENDERS = ["Male", "Female", "Not Specified"];
 
 const string PDF_TYPE = "application/pdf";
+const int DOCUMENT_NAME_MAX_LENGTH = 200;
 const string JPEG_TYPE = "image/jpeg";
 const string PNG_TYPE = "image/png";
 const string DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -182,18 +183,12 @@ public isolated function fileTypeOf(byte[] content, string name) returns string?
     return ();
 }
 
-# Turns the blob listing's RFC 1123 time into `YYYY-MM-DD HH:mm:ss` (UTC).
+# Turns Google Drive's RFC 3339 time into `YYYY-MM-DD HH:mm:ss` (UTC).
 #
-# + lastModified - e.g. `Sat, 20 Dec 2026 10:00:00 GMT`
+# + modifiedTime - e.g. `2026-12-20T10:00:00.000Z`
 # + return - The time in UTC, or an error when it can't be read
-public isolated function uploadedOn(string lastModified) returns string|error {
-    // civilFromEmailString reads a numeric offset but not the "GMT" Azure writes.
-    string text = lastModified.trim();
-    if text.endsWith(" GMT") {
-        text = text.substring(0, text.length() - 4) + " +0000";
-    }
-    time:Civil civil = check time:civilFromEmailString(text);
-    time:Civil utc = time:utcToCivil(check time:utcFromCivil(civil));
+public isolated function uploadedOn(string modifiedTime) returns string|error {
+    time:Civil utc = time:utcToCivil(check time:utcFromString(modifiedTime.trim()));
     return string `${pad(utc.year, 4)}-${pad(utc.month, 2)}-${pad(utc.day, 2)} ` +
         string `${pad(utc.hour, 2)}:${pad(utc.minute, 2)}:${pad(<int>utc.second, 2)}`;
 }
@@ -275,4 +270,30 @@ public isolated function decodeFile(string text) returns byte[]|FileTooLargeErro
         return error FileTooLargeError(FILE_SIZE_MESSAGE);
     }
     return content;
+}
+
+# Why a file name is not allowed, or () when it is. A name stays inside its folder: no slash or
+# backslash, no control characters, not "." or "..", and at most 200 characters.
+#
+# + name - The name to check
+# + return - The reason, or ()
+public isolated function documentNameProblem(string name) returns string? {
+    if name.trim() == "" {
+        return "The file name is empty";
+    }
+    if name == "." || name == ".." {
+        return "The file name is not allowed";
+    }
+    if name.length() > DOCUMENT_NAME_MAX_LENGTH {
+        return string `The file name is longer than ${DOCUMENT_NAME_MAX_LENGTH} characters`;
+    }
+    if name.includes("/") || name.includes("\\") {
+        return "The file name cannot contain a slash";
+    }
+    foreach int codePoint in name.toCodePointInts() {
+        if codePoint < 32 || (codePoint >= 127 && codePoint < 160) {
+            return "The file name cannot contain control characters";
+        }
+    }
+    return ();
 }

@@ -103,9 +103,26 @@ isolated function testPersonalDetailsRefusesEmergencyContacts() {
 
 @test:Config {}
 isolated function testUploadTimeIsInUtc() {
-    test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 GMT"), "2026-12-20 10:00:00");
-    test:assertEquals(uploadedOn("Sun, 20 Dec 2026 10:00:00 +0530"), "2026-12-20 04:30:00");
+    test:assertEquals(uploadedOn("2026-12-20T10:00:00.000Z"), "2026-12-20 10:00:00");
+    test:assertEquals(uploadedOn("2026-12-20T10:00:00+05:30"), "2026-12-20 04:30:00");
     test:assertTrue(uploadedOn("yesterday") is error);
+}
+
+@test:Config {}
+isolated function testDocumentNamesStayInTheirFolder() {
+    foreach string bad in ["", ".", "..", "a/b.pdf", "a\\b.pdf", "line\nbreak.pdf", longName(201)] {
+        test:assertTrue(documentNameProblem(bad) is string, bad);
+    }
+    test:assertEquals(documentNameProblem("Jane Doe \u{2013} NIC.pdf"), ());
+    test:assertEquals(documentNameProblem(longName(200)), ());
+}
+
+isolated function longName(int length) returns string {
+    string name = "";
+    foreach int _ in 0 ..< length {
+        name += "a";
+    }
+    return name;
 }
 
 isolated function chunksOf(byte[][] chunks) returns stream<byte[], io:Error?> => chunks.toStream();

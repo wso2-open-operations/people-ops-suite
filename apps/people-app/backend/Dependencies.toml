@@ -511,7 +511,6 @@ modules = [
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.promotion"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.qr"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.scim"},
-	{org = "wso2_open_operations", packageName = "people", moduleName = "people.storage"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.wso2_coin"}
 ]
 

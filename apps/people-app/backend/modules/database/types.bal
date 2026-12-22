@@ -1817,8 +1817,8 @@ public type OnboardingEmailTemplate record {|
     string subject;
     # HTML body, with placeholders such as <!-- [FIRST_NAME] -->
     string template;
-    # Folder in the blob container whose files are attached, for example "LK/Internship/"
-    string documentLink;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
     # Addresses copied on the email, comma-separated
     string? cc;
     # Work email of the person responsible for this country and employment type
@@ -1858,8 +1858,8 @@ public type OnboardingEmailTemplateSummary record {|
     string employmentType;
     # Subject line
     string subject;
-    # Folder in the blob container whose files are attached, for example "LK/Internship/"
-    string documentLink;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
     # Addresses copied on the email, comma-separated
     string? cc;
     # Work email of the person responsible for this country and employment type
@@ -1882,8 +1882,8 @@ public type OnboardingEmailTemplateRow record {|
     string subject;
     # HTML body
     string template;
-    # Folder in the blob container whose files are attached, for example "LK/Internship/"
-    string documentLink;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
     # Addresses copied on the email, comma-separated
     string? cc;
     # Work email of the person responsible for this country and employment type
@@ -1954,6 +1954,8 @@ public type RecruitDocuments record {|
     string? verifiedBy;
     # When they were verified, "yyyy-MM-dd HH:mm:ss", once verified
     string? verifiedOn;
+    # Link to the new joiner's Google Drive folder, or () until their first upload
+    string? documentsFolder;
 |};
 
 # A `recruit` row's documents as the database returns it, with the details as JSON text.
@@ -1968,6 +1970,8 @@ type RecruitDocumentsRow record {|
     string? verifiedBy;
     # When they were verified, once verified
     string? verifiedOn;
+    # Link to the new joiner's Google Drive folder, or ()
+    string? documentsFolder;
 |};
 
 # One new joiner's documents status, from `recruit`.

@@ -93,9 +93,10 @@ DROP TEMPORARY TABLE `ats_country_check`;
 -- The onboarding email a new joiner gets after accepting an offer, one per country
 -- and employment type: the offer's country (hris_offer.offer_country) and its job
 -- requisition's employment type (hris_job_requisition.jr_employment_type) pick the
--- row. Sending it attaches every file under document_link in the onboarding
--- documents blob container, whose address and SAS token (read, add, create, write,
--- delete and list) are People App configuration, never data.
+-- row. Sending it attaches every file in the template's Google Drive folder, in the
+-- Shared Drive the People App's templatesDriveId names; document_link is that
+-- folder's link. The Google account and drive IDs are People App configuration,
+-- never data.
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE `onboarding_email_templates` (
@@ -109,9 +110,8 @@ CREATE TABLE `onboarding_email_templates` (
   `subject` VARCHAR(255) NOT NULL,
   -- HTML body, with placeholders such as <!-- [FIRST_NAME] -->
   `template` MEDIUMTEXT NOT NULL,
-  -- Folder in the blob container, e.g. 'LK/Internship/'. A path, never a URL, so no
-  -- storage address or SAS token is ever kept here.
-  `document_link` VARCHAR(500) NOT NULL,
+  -- Link to the template's Google Drive folder, made when it gets its first file. NULL until then.
+  `document_link` VARCHAR(500) NULL,
   -- Addresses copied on the email, comma-separated, e.g. 'offers@choreolabs.com'
   `cc` VARCHAR(500) NULL,
   -- Work email of the person responsible for this country and employment type
@@ -123,7 +123,7 @@ CREATE TABLE `onboarding_email_templates` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_oet_country_employment_type` (`country_code`, `employment_type`),
   CONSTRAINT `chk_oet_document_link`
-    CHECK (`document_link` LIKE '%/' AND `document_link` NOT LIKE '/%' AND `document_link` NOT LIKE '%://%')
+    CHECK (`document_link` IS NULL OR `document_link` LIKE 'https://drive.google.com/drive/folders/%')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ---------------------------------------------------------------------------
@@ -163,6 +163,8 @@ CREATE TABLE `recruit` (
   `documents_status` VARCHAR(12) NULL,
   `documents_verified_by` VARCHAR(254) NULL,
   `documents_verified_on` TIMESTAMP(6) NULL,
+  -- Link to the new joiner's Google Drive folder, made on their first upload. NULL until then.
+  `documents_folder` VARCHAR(500) NULL,
   `created_by` VARCHAR(254) NOT NULL,
   `created_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   `updated_by` VARCHAR(254) NOT NULL,
@@ -185,5 +187,7 @@ CREATE TABLE `recruit` (
     CHECK ((`documents_status` <=> 'VERIFIED') = (`documents_verified_by` IS NOT NULL AND `documents_verified_on` IS NOT NULL)),
   -- Documents open only once the onboarding email is sent
   CONSTRAINT `chk_recruit_documents_open`
-    CHECK (`documents_status` IS NULL OR `onboarding_email_status` <=> 'SENT')
+    CHECK (`documents_status` IS NULL OR `onboarding_email_status` <=> 'SENT'),
+  CONSTRAINT `chk_recruit_documents_folder`
+    CHECK (`documents_folder` IS NULL OR `documents_folder` LIKE 'https://drive.google.com/drive/folders/%')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

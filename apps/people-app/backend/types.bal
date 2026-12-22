@@ -17,9 +17,9 @@
 import people.ats;
 import people.database;
 import people.documents;
+import people.drive;
 import people.onboarding;
 import people.promotion;
-import people.storage;
 
 import ballerina/constraint;
 import ballerina/http;
@@ -314,7 +314,7 @@ type BuiltOnboardingEmail record {|
     # The email, filled in from the template
     onboarding:OnboardingEmail email;
     # The files in the template's folder
-    storage:StoredFile[] files;
+    drive:DriveFile[] files;
 |};
 
 # Sending found the onboarding email already sent.

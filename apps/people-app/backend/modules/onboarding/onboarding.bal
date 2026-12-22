@@ -15,7 +15,7 @@
 // under the License.
 import people.ats;
 import people.database;
-import people.storage;
+import people.drive;
 
 import ballerina/lang.regexp;
 
@@ -26,6 +26,14 @@ public configurable string onboardingEmailFrom = "";
 # The Careers app's address, for the link to a candidate's Documents step. Left empty, an onboarding
 # email can't use `<!-- [DOCUMENTS_LINK] -->`.
 public configurable string careersAppUrl = "";
+
+# The Shared Drive that holds each template's folder of attachments. Left empty, the People App
+# still starts and only the template file calls fail.
+public configurable string templatesDriveId = "";
+
+# The Shared Drive that holds each new joiner's folder of uploaded documents. Left empty, the People
+# App still starts and only the document calls fail.
+public configurable string documentsDriveId = "";
 
 # A placeholder in a template: an HTML comment holding a name in brackets, such as
 # `<!-- [FIRST_NAME] -->`. Being a comment, an unfilled one stays hidden in the body, but not in
@@ -48,7 +56,7 @@ final regexp:RegExp EMAIL_ADDRESS = re `[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+`
 # + careersUrl - The Careers app's address, for `<!-- [DOCUMENTS_LINK] -->`
 # + return - The filled-in email, or an error naming a placeholder that can't be filled
 public isolated function composeEmail(ats:NewJoiner joiner, database:OnboardingEmailTemplate template,
-        storage:StoredFile[] files, int year, string careersUrl = careersAppUrl) returns OnboardingEmail|error {
+        drive:DriveFile[] files, int year, string careersUrl = careersAppUrl) returns OnboardingEmail|error {
     map<string> values = {
         "FIRST_NAME": joiner.firstName.trim(),
         "LAST_NAME": joiner.lastName.trim(),
@@ -64,7 +72,7 @@ public isolated function composeEmail(ats:NewJoiner joiner, database:OnboardingE
         cc: copiedAddresses(template.cc, template.recruiter),
         subject: check fill(template.subject, values.cloneReadOnly(), false),
         body: check fill(template.template, values.cloneReadOnly(), true),
-        attachments: from storage:StoredFile file in files
+        attachments: from drive:DriveFile file in files
             select {name: file.name, size: file.size}
     };
 }

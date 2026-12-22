@@ -69,3 +69,4 @@ const CSV_FIELD_UNIT = "unit";
 const TEMPLATES_FORBIDDEN = "You are not authorized to manage onboarding email templates";
 const TEMPLATE_NOT_FOUND = "Onboarding email template not found";
 const TEMPLATE_STALE = "Someone else changed this template. Reload to see their version.";
+const DRIVE_NOT_CONFIGURED = "Google Drive is not configured";

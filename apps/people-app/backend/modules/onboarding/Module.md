@@ -14,6 +14,6 @@ template's folder. `onboardingEmailFrom` is the sender address. Saving, resettin
 which need the database, the ATS and the email service, are in their resources in the root
 `service.bal`, with the steps they share in the root `utils.bal`.
 
-It works on the `ats`, `database` and `storage` types directly and reads nothing itself. Importing
+It works on the `ats`, `database` and `drive` types directly and reads nothing itself. Importing
 `ats` and `database` makes its tests connect to the local databases, so `tests/Config.toml` (local,
 gitignored) carries their settings, as the `ats` and `database` tests do.

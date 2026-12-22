@@ -16,7 +16,7 @@
 import people.ats;
 import people.database;
 import people.documents;
-import people.storage;
+import people.drive;
 
 import ballerina/lang.regexp;
 import ballerina/time;
@@ -190,11 +190,11 @@ public isolated function missingWindowStart(time:Utc now) returns string {
 # + size - The new file's size in bytes
 # + replace - Whether the user agreed to replace a file of the same name
 # + return - What is wrong, or () when it can be added
-public isolated function uploadProblem(storage:StoredFile[] existing, string name, int size, boolean replace)
+public isolated function uploadProblem(drive:DriveFile[] existing, string name, int size, boolean replace)
         returns UploadProblem? {
     int total = size;
     boolean exists = false;
-    foreach storage:StoredFile file in existing {
+    foreach drive:DriveFile file in existing {
         if file.name == name {
             exists = true;
         } else {
@@ -214,16 +214,16 @@ public isolated function uploadProblem(storage:StoredFile[] existing, string nam
 #
 # + files - The files in the template's folder
 # + return - Each file's name, size and upload date
-public isolated function templateFiles(storage:StoredFile[] files) returns TemplateFile[] =>
-    from storage:StoredFile file in files
-    select {name: file.name, size: file.size, uploadedOn: uploadedOn(file.lastModified)};
+public isolated function templateFiles(drive:DriveFile[] files) returns TemplateFile[] =>
+    from drive:DriveFile file in files
+    select {name: file.name, size: file.size, uploadedOn: uploadedOn(file.modifiedTime)};
 
-# An upload time as shown, from the storage's date.
+# An upload time as shown, from Google Drive's date.
 #
-# + lastModified - The storage's RFC 1123 date
+# + modifiedTime - Drive's RFC 3339 date
 # + return - `YYYY-MM-DD HH:mm:ss` in UTC, or an empty string when it can't be read
-isolated function uploadedOn(string lastModified) returns string {
-    string|error shown = documents:uploadedOn(lastModified);
+isolated function uploadedOn(string modifiedTime) returns string {
+    string|error shown = documents:uploadedOn(modifiedTime);
     return shown is string ? shown : "";
 }
 
@@ -232,7 +232,7 @@ isolated function uploadedOn(string lastModified) returns string {
 # + row - The template from the database
 # + files - The files in its folder
 # + return - The template with its files
-public isolated function templateView(database:OnboardingEmailTemplateRow row, storage:StoredFile[] files)
+public isolated function templateView(database:OnboardingEmailTemplateRow row, drive:DriveFile[] files)
         returns OnboardingEmailTemplateView => {
     id: row.id,
     countryCode: row.countryCode,
@@ -264,3 +264,12 @@ public isolated function templateListItem(database:OnboardingEmailTemplateSummar
     updatedBy: row.updatedBy,
     updatedOn: row.updatedOn
 };
+
+# The name of a template's Google Drive folder, e.g. "LK - Permanent". Drive finds the folder by
+# its saved link, so the name is only for people browsing the drive.
+#
+# + countryCode - The template's country code
+# + employmentType - The template's employment type
+# + return - The folder's name
+public isolated function templateFolderName(string countryCode, string employmentType) returns string =>
+    string `${countryCode.trim()} - ${employmentType.trim()}`;
