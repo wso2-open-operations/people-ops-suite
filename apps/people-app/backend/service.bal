@@ -1675,7 +1675,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         }
         string? folder = row.documentLink;
         if folder is string {
-            // The whole folder goes to Drive's trash, where a manager of the drive can restore it.
+            // The whole folder goes to the Drive account's trash; for People Ops that is final.
             error? trashed = trashFolder(folder);
             if trashed is error {
                 string filesError = "Couldn't delete the template's files. Nothing else was changed; try again.";

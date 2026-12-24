@@ -27,11 +27,11 @@ public configurable string onboardingEmailFrom = "";
 # email can't use `<!-- [DOCUMENTS_LINK] -->`.
 public configurable string careersAppUrl = "";
 
-# The Shared Drive that holds each template's folder of attachments. Left empty, the People App
+# The ID of the Drive folder that holds each template's folder of attachments. Left empty, the People App
 # still starts and only the template file calls fail.
 public configurable string templatesDriveId = "";
 
-# The Shared Drive that holds each new joiner's folder of uploaded documents. Left empty, the People
+# The ID of the Drive folder that holds each new joiner's folder of uploaded documents. Left empty, the People
 # App still starts and only the document calls fail.
 public configurable string documentsDriveId = "";
 

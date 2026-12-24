@@ -94,7 +94,7 @@ DROP TEMPORARY TABLE `ats_country_check`;
 -- and employment type: the offer's country (hris_offer.offer_country) and its job
 -- requisition's employment type (hris_job_requisition.jr_employment_type) pick the
 -- row. Sending it attaches every file in the template's Google Drive folder, in the
--- Shared Drive the People App's templatesDriveId names; document_link is that
+-- folder the People App's templatesDriveId names; document_link is that
 -- folder's link. The Google account and drive IDs are People App configuration,
 -- never data.
 -- ---------------------------------------------------------------------------

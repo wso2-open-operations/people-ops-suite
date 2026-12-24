@@ -167,8 +167,8 @@ public isolated function uploadFile(string folderLink, string name, byte[] conte
     return idOf(check uploaded.getJsonPayload());
 }
 
-# Move a file or a folder to Drive's trash, where a manager of its Shared Drive can restore it for
-# 30 days. One that is already gone counts as trashed.
+# Move a file or a folder to Drive's trash, where it can be restored for 30 days. One that is already
+# gone counts as trashed.
 #
 # + id - The file's or folder's ID
 # + return - An error when it could not be trashed

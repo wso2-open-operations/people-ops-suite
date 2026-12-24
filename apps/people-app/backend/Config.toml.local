@@ -61,7 +61,8 @@ connectTimeout =
 sslMode = "PREFERRED"
 
 # The Google account that keeps onboarding files in Google Drive: its OAuth client and refresh
-# token, granted the full Drive scope. The account must be a Content manager of both Shared Drives.
+# token, granted the full Drive scope. Keep the account for the People App alone: the scope reaches
+# every file it owns.
 # Left empty, the People App still starts and only the file calls fail.
 [people.drive.driveConfig]
 clientId = ""
@@ -73,9 +74,11 @@ refreshToken = ""
 [people.onboarding]
 careersAppUrl = ""
 onboardingEmailFrom = ""
-# The Shared Drive holding each onboarding email template's folder of attachments
+# The ID of the Drive folder holding each onboarding email template's folder of attachments. Only
+# the account above can open it.
 templatesDriveId = ""
-# The Shared Drive holding each new joiner's folder of uploaded documents
+# The ID of the Drive folder holding each new joiner's folder of uploaded documents. Only the
+# account above can open it.
 documentsDriveId = ""
 
 [people.wso2_coin]

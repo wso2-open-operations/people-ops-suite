@@ -22,7 +22,7 @@ public type DriveConfig record {|
     # OAuth client secret
     string clientSecret;
     # Refresh token of the account. Needs the scope https://www.googleapis.com/auth/drive, so it
-    # can read files people add in Drive themselves.
+    # can reach folders made by hand when an environment is set up.
     string refreshToken;
 |};
 
