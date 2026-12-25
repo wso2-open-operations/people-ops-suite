@@ -1,0 +1,217 @@
+// Copyright (c) 2026 WSO2 LLC. (https://www.wso2.com).
+//
+// WSO2 LLC. licenses this file to you under the Apache License,
+// Version 2.0 (the "License"); you may not use this file except
+// in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+import people.ats;
+import people.database;
+import people.drive;
+
+import ballerina/test;
+
+const SUBJECT = "Welcome Aboard - <!-- [FIRST_NAME] --> <!-- [LAST_NAME] -->";
+const BODY = "<p>Dear <!-- [FIRST_NAME] -->,</p><!-- a note for whoever edits this --><p>© <!--[YEAR]--> Choreo Labs</p>";
+
+isolated function joiner(string firstName = "Nimal", string lastName = "Perera", int candidateVacancyId = 42,
+        string employmentType = "Permanent", string? offerCountry = "LK") returns ats:NewJoiner => {
+    offerId: 12,
+    candidateVacancyId,
+    firstName,
+    lastName,
+    personalEmail: " nimal@example.com ",
+    position: "Software Engineer",
+    offerType: "General",
+    employmentType,
+    offerCountry,
+    offerLocation: "Colombo",
+    startDate: "2027-01-05",
+    acceptedOn: "2026-12-10"
+};
+
+isolated function template(string subject = SUBJECT, string body = BODY, string? cc = "offers@example.com",
+        string? recruiter = ())
+        returns database:OnboardingEmailTemplate => {
+    id: 1,
+    countryCode: "LK",
+    employmentType: "Permanent",
+    subject,
+    template: body,
+    documentLink: "LK/Permanent/",
+    cc,
+    recruiter
+};
+
+final drive:DriveFile[] & readonly FILES = [
+    {id: "1", name: "HR profiles template.docx", size: 979, contentType: "application/octet-stream", modifiedTime: "", exported: false},
+    {id: "2", name: "New Joinee Information.xlsx", size: 1637, contentType: "application/octet-stream", modifiedTime: "", exported: false}
+];
+
+@test:Config {}
+isolated function testTheEmailIsFilledInForTheJoiner() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(), template(), FILES, 2026);
+    test:assertEquals(email.candidateVacancyId, 42);
+    test:assertEquals(email.subject, "Welcome Aboard - Nimal Perera");
+    test:assertEquals(email.body,
+            "<p>Dear Nimal,</p><!-- a note for whoever edits this --><p>© 2026 Choreo Labs</p>");
+}
+
+@test:Config {}
+isolated function testTheEmailGoesToThePersonalEmail() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(), template(), FILES, 2026);
+    test:assertEquals(email.to, "nimal@example.com");
+}
+
+@test:Config {}
+isolated function testTheEmailAttachesTheFolderFiles() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(), template(), FILES, 2026);
+    test:assertEquals(email.attachments, [
+        {name: "HR profiles template.docx", size: 979},
+        {name: "New Joinee Information.xlsx", size: 1637}
+    ]);
+}
+
+@test:Config {}
+isolated function testNamesCannotBreakTheBody() returns error? {
+    // Names come from the candidate's own application, so they are text, never markup.
+    OnboardingEmail email = check composeEmail(joiner("<b>Ann</b> & \"Co\"", "O'Brien"),
+            template(SUBJECT, "<!-- [FIRST_NAME] --> <!-- [LAST_NAME] -->"), FILES, 2026);
+    test:assertEquals(email.body, "&lt;b&gt;Ann&lt;/b&gt; &amp; &quot;Co&quot; O&#39;Brien");
+}
+
+@test:Config {}
+isolated function testTheSubjectKeepsNamesAsTypedOnOneLine() returns error? {
+    // A subject is plain text: escaping would show "&amp;", and a line break could add a header.
+    OnboardingEmail email = check composeEmail(joiner("Ann & Co", "Silva\r\nBcc: someone@example.com"),
+            template(), FILES, 2026);
+    test:assertEquals(email.subject, "Welcome Aboard - Ann & Co Silva  Bcc: someone@example.com");
+}
+
+@test:Config {}
+isolated function testAPlaceholderTheAppCannotFillIsAnError() {
+    // A typo such as [FIRSTNAME] would otherwise reach the joiner as raw markup.
+    OnboardingEmail|error email = composeEmail(joiner(), template(SUBJECT, "Dear <!-- [FIRSTNAME] -->"), FILES, 2026);
+    test:assertTrue(email is error);
+    if email is error {
+        test:assertEquals(email.message(),
+                "The onboarding email template has [FIRSTNAME], which the People App can't fill in");
+    }
+}
+
+@test:Config {}
+isolated function testCcIsSplitIntoAddresses() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(), template(cc = " a@example.com, b@example.com;c@example.com ,"),
+            FILES, 2026);
+    test:assertEquals(email.cc, ["a@example.com", "b@example.com", "c@example.com"]);
+    test:assertEquals((check composeEmail(joiner(), template(cc = ()), FILES, 2026)).cc, []);
+    test:assertEquals((check composeEmail(joiner(), template(cc = ""), FILES, 2026)).cc, []);
+}
+
+@test:Config {}
+isolated function testAMissingTemplateIsExplained() {
+    test:assertEquals(missingTemplateMessage("BR", "Internship"),
+            "There's no onboarding email for BR Internship offers yet.");
+    test:assertEquals(missingTemplateMessage((), "Internship"),
+            "The offer has no country, so no onboarding email can be chosen.");
+    test:assertEquals(missingTemplateMessage("", "Internship"),
+            "The offer has no country, so no onboarding email can be chosen.");
+    test:assertEquals(missingTemplateMessage("LK", ""),
+            "The job requisition has no employment type, so no onboarding email can be chosen.");
+}
+
+@test:Config {}
+isolated function testAdminsCanHandleAnyNewJoiner() {
+    test:assertTrue(canHandle(true, false, "admin@example.com", ()));
+}
+
+@test:Config {}
+isolated function testTheTemplatesRecruiterCanHandleTheirNewJoiners() {
+    test:assertTrue(canHandle(false, true, "Recruiter@Example.com ", "recruiter@example.com"));
+    test:assertFalse(canHandle(false, true, "other@example.com", "recruiter@example.com"));
+    test:assertFalse(canHandle(false, true, "recruiter@example.com", ()));
+    test:assertFalse(canHandle(false, false, "recruiter@example.com", "recruiter@example.com"));
+}
+
+@test:Config {}
+isolated function testOnlyTheCallersNewJoinersAreKept() {
+    ats:NewJoiner lkPermanent = joiner(candidateVacancyId = 1);
+    ats:NewJoiner inInternship = joiner(candidateVacancyId = 2, employmentType = "Internship", offerCountry = "IN");
+    ats:NewJoiner noCountry = joiner(candidateVacancyId = 3, offerCountry = ());
+    ats:NewJoiner[] kept = handledBy([lkPermanent, inInternship, noCountry], {"LK|Permanent": "recruiter@example.com"},
+        "RECRUITER@example.com");
+    test:assertEquals(kept.map(j => j.candidateVacancyId), [lkPermanent.candidateVacancyId]);
+}
+
+@test:Config {}
+isolated function testTemplateKeyMatchesTheRecruiterMapsKeys() {
+    test:assertEquals(templateKey("LK", "Permanent"), "LK|Permanent");
+}
+
+@test:Config {}
+isolated function testDocumentsLinkDropsATrailingSlash() {
+    test:assertEquals(documentsLink("https://careers.example.com/", 42),
+        "https://careers.example.com/applications/42#documents");
+}
+
+@test:Config {}
+isolated function testTheLinkPlaceholderIsFilled() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(body = "<a href=\"<!-- [DOCUMENTS_LINK] -->\">Upload</a>"), FILES, 2026,
+        "https://careers.example.com");
+    test:assertTrue(email.body.includes("https://careers.example.com/applications/"), email.body);
+}
+
+@test:Config {}
+isolated function testABlankCareersUrlLeavesTheLinkUnfilled() {
+    OnboardingEmail|error email = composeEmail(joiner(), template(body = "<!-- [DOCUMENTS_LINK] -->"), FILES, 2026,
+        "");
+    test:assertTrue(email is error && email.message().includes("DOCUMENTS_LINK"));
+}
+
+@test:Config {}
+isolated function testTheRecruiterIsCopiedOnce() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(cc = "offers@example.com; Recruiter@example.com", recruiter = "recruiter@example.com"), FILES,
+        2026, "");
+    test:assertEquals(email.cc, ["offers@example.com", "Recruiter@example.com"]);
+}
+
+@test:Config {}
+isolated function testTheRecruiterIsAddedAfterTheTemplatesCc() returns error? {
+    OnboardingEmail email = check composeEmail(joiner(),
+        template(cc = "offers@example.com", recruiter = " recruiter@example.com "), FILES, 2026, "");
+    test:assertEquals(email.cc, ["offers@example.com", "recruiter@example.com"]);
+}
+
+@test:Config {}
+isolated function testTheCandidateSeesTheSentEmailWithoutItsAddresses() {
+    OnboardingEmail sent = {
+        candidateVacancyId: 42,
+        to: "nimal@example.com",
+        cc: ["offers@example.com", "recruiter@example.com"],
+        subject: "Welcome Aboard - Nimal Perera",
+        body: "<p>Dear Nimal,</p>",
+        attachments: [{name: "HR profiles template.docx", size: 979}, {name: "New Joinee Information.xlsx", size: 1637}]
+    };
+    CandidateOnboardingEmail expected = {
+        subject: "Welcome Aboard - Nimal Perera",
+        body: "<p>Dear Nimal,</p>",
+        attachments: ["HR profiles template.docx", "New Joinee Information.xlsx"]
+    };
+    test:assertEquals(candidateOnboardingEmail(sent), expected);
+}
+
+@test:Config {}
+isolated function testAnEmailWithNoAttachmentsListsNone() {
+    OnboardingEmail sent = {candidateVacancyId: 42, to: "", cc: [], subject: "Welcome", body: "<p>Hi</p>", attachments: []};
+    test:assertEquals(candidateOnboardingEmail(sent).attachments, []);
+}

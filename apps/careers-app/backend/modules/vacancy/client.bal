@@ -18,7 +18,6 @@ import wso2/careers_app.types;
 
 import ballerina/http;
 import ballerina/log;
-import ballerina/time;
 import ballerina/url;
 
 configurable AtsConfig atsConfig = ?;
@@ -41,44 +40,7 @@ final http:Client tokenHttpClient = check new (atsConfig.tokenUrl, {
     timeout: UPSTREAM_TIMEOUT_SECONDS
 });
 
-isolated function currentEpoch() returns int {
-    [int, decimal] [seconds, _] = time:utcNow();
-    return seconds;
-}
-
-
-isolated class TokenCache {
-    private string cachedToken = "";
-    private int expiryEpoch = 0;
-
-    isolated function get() returns string? {
-        lock {
-            if self.cachedToken != "" && currentEpoch() < self.expiryEpoch {
-                return self.cachedToken;
-            }
-        }
-        return ();
-    }
-
-    isolated function put(string token, int expiresInSeconds) {
-        lock {
-            self.cachedToken = token;
-            self.expiryEpoch = currentEpoch() + (expiresInSeconds - 60);
-        }
-    }
-
-    # Forgets the rejected token
-    isolated function clear(string rejectedToken) {
-        lock {
-            if self.cachedToken == rejectedToken {
-                self.cachedToken = "";
-                self.expiryEpoch = 0;
-            }
-        }
-    }
-}
-
-final TokenCache tokenCache = new;
+final types:TokenCache tokenCache = new;
 
 isolated function getAtsToken() returns string|error {
     string? cached = tokenCache.get();

@@ -48,10 +48,10 @@ describe("setApplicationExtras", () => {
       setApplicationExtras({
         id: "a1",
         generation: state.sessionGeneration,
-        extras: { documentsStatus: null },
+        extras: { documents: null },
       }),
     );
-    expect(state.applicationExtras.a1).toEqual({ interviews: [], documentsStatus: null });
+    expect(state.applicationExtras.a1).toEqual({ interviews: [], documents: null });
   });
 
   it("keeps each application's data apart", () => {
@@ -68,11 +68,11 @@ describe("setApplicationExtras", () => {
       setApplicationExtras({
         id: "a2",
         generation: state.sessionGeneration,
-        extras: { documentsStatus: null },
+        extras: { documents: null },
       }),
     );
     expect(Object.keys(state.applicationExtras)).toEqual(["a1", "a2"]);
-    expect(state.applicationExtras.a2).toEqual({ documentsStatus: null });
+    expect(state.applicationExtras.a2).toEqual({ documents: null });
   });
 
   it("drops a reply that arrives after the candidate's data was cleared", () => {
@@ -103,12 +103,12 @@ describe("load marks", () => {
       setApplicationExtras({
         id: "a1",
         generation,
-        extras: { documentsStatus: null, loaded: { documentsStatus: { at: 2, version: "v1" } } },
+        extras: { documents: null, loaded: { documents: { at: 2, version: "v1" } } },
       }),
     );
     expect(state.applicationExtras.a1.loaded).toEqual({
       interviews: { at: 1, version: "v1" },
-      documentsStatus: { at: 2, version: "v1" },
+      documents: { at: 2, version: "v1" },
     });
   });
 

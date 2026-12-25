@@ -18,6 +18,11 @@
 public const JWT_ASSERTION_HEADER = "x-jwt-assertion";
 public const HEADER_USER_INFO = "user-info";
 
+# The group given to the Careers app's client-credentials token; it reaches only the careers/ paths.
+public const CAREERS_APP_GROUP = "careers-app";
+# First path segment of the endpoints the Careers app calls.
+const CAREERS_PATH_ROOT = "careers";
+
 # Privileges.
 public const ADMIN_PRIVILEGE = 999;
 public const EMPLOYEE_PRIVILEGE = 987;
@@ -30,3 +35,5 @@ public const EMPLOYEE_VIEW_PRIVILEGE = 989;
 public const RESIGNATION_PRIVILEGE = 985;
 # Access to the QR code report and nothing else: no employee profile visibility.
 public const QR_EXPORT_PRIVILEGE = 983;
+# Working on the new joiners of the onboarding email templates that name the user as recruiter.
+public const RECRUITMENT_PRIVILEGE = 981;

@@ -15,10 +15,8 @@
 // under the License.
 import {
   Box,
-  Button,
   Card,
   CardContent,
-  Skeleton,
   Stack,
   Step,
   StepLabel,
@@ -26,11 +24,14 @@ import {
   Typography,
 } from "@wso2/oxygen-ui";
 import { Award, Info } from "@wso2/oxygen-ui-icons-react";
+import { useLocation } from "react-router-dom";
 
-import type { Application, ApplicationInterview, DocumentsStatus } from "@/types/types";
+import { useEffect, useRef } from "react";
+
+import type { Application, ApplicationInterview, OnboardingDocuments } from "@/types/types";
 import { BRAND_ORANGE, BRAND_TINT } from "@config/brand";
-import { ApplicationStatus, DOCUMENTS_SUBMISSION_ENABLED } from "@config/constant";
-import { cardSx, pillButtonSx } from "@utils/styles";
+import { ApplicationStatus } from "@config/constant";
+import { cardSx } from "@utils/styles";
 import {
   STAGES,
   historyOf,
@@ -38,8 +39,9 @@ import {
   offerDeadlineOf,
   trackerOf,
 } from "@view/applications/applicationHelpers";
+import DocumentsSection from "@view/applications/components/DocumentsSection";
 import InterviewsSection from "@view/applications/components/InterviewsSection";
-import OfferActions, { OfferLetterButton } from "@view/applications/components/OfferActions";
+import OfferActions, { AcceptedOfferLetters } from "@view/applications/components/OfferActions";
 import ProgressHistory from "@view/applications/components/ProgressHistory";
 
 const PANEL_TONES = {
@@ -118,26 +120,42 @@ interface ApplicationDetailsProps {
   application: Application;
   onAcceptOffer: () => void;
   onDeclineOffer: () => void;
-  onSubmitDocuments: () => void;
   // The interviews of the application, past and upcoming.
   interviews: ApplicationInterview[];
-  // Documents submission status; undefined while loading, null when it failed.
-  documentsStatus: DocumentsStatus | null | undefined;
-  onRetryDocumentsStatus: () => void;
+  // The documents step; undefined while loading, null when it failed.
+  documents: OnboardingDocuments | null | undefined;
+  // The candidate's name, which the documents form starts with.
+  applicant?: { firstName: string; lastName: string };
+  onDocumentsChange: (next: OnboardingDocuments) => void;
+  onRetryDocuments: () => void;
+  onRefreshDocuments: () => void;
 }
 
 const ApplicationDetails = ({
   application,
   onAcceptOffer,
   onDeclineOffer,
-  onSubmitDocuments,
   interviews,
-  documentsStatus,
-  onRetryDocumentsStatus,
+  documents,
+  applicant,
+  onDocumentsChange,
+  onRetryDocuments,
+  onRefreshDocuments,
 }: ApplicationDetailsProps) => {
   const actionNeeded = isOffer(application);
   const deadline = offerDeadlineOf(application);
-  const { activeStep, errorStep } = trackerOf(application);
+  const { activeStep, errorStep } = trackerOf(application, documents?.status);
+
+  // An address ending in #documents opens at the documents section, once its content is there.
+  const { hash } = useLocation();
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (hash !== "#documents" || documents === undefined || scrolled.current) return;
+    const section = document.getElementById("documents");
+    if (!section) return;
+    scrolled.current = true;
+    section.scrollIntoView({ behavior: "smooth" });
+  }, [hash, documents]);
 
   return (
     <Card elevation={0} sx={cardSx}>
@@ -261,79 +279,27 @@ const ApplicationDetails = ({
               steps.
             </Typography>
             <Box sx={{ my: 1.5 }}>
-              <OfferLetterButton applicationId={application.id} jobTitle={application.jobTitle} />
-            </Box>
-            {!DOCUMENTS_SUBMISSION_ENABLED ? null : documentsStatus === undefined ? (
-              <Skeleton
-                variant="rounded"
-                width={170}
-                height={40}
-                sx={{ borderRadius: "999px", mt: 1.5 }}
+              {/* The documents step opens when the onboarding email is sent. */}
+              <AcceptedOfferLetters
+                applicationId={application.id}
+                jobTitle={application.jobTitle}
+                emailSent={!!documents && documents.status !== "NOT_OPEN"}
               />
-            ) : documentsStatus === null ? (
-              <>
-                <Typography fontSize="0.9rem" color="text.primary" mt={0.5}>
-                  We could not check whether your documents were submitted.
-                </Typography>
-                <Button
-                  variant="outlined"
-                  onClick={onRetryDocumentsStatus}
-                  sx={{ ...pillButtonSx, px: 3, mt: 1.5 }}
-                >
-                  Try again
-                </Button>
-              </>
-            ) : documentsStatus.submitted ? (
-              <>
-                <Typography fontSize="0.9rem" color="text.primary">
-                  We received your details and documents. The hiring team will contact you with the
-                  next steps.
-                </Typography>
-                {documentsStatus.canEdit ? (
-                  <>
-                    {documentsStatus.editableUntil && (
-                      <Typography fontSize="0.9rem" color="text.primary" mt={0.5}>
-                        You can make changes until{" "}
-                        {new Date(documentsStatus.editableUntil).toLocaleDateString(undefined, {
-                          day: "numeric",
-                          month: "long",
-                          year: "numeric",
-                        })}
-                        .
-                      </Typography>
-                    )}
-                    <Button
-                      variant="outlined"
-                      onClick={onSubmitDocuments}
-                      sx={{ ...pillButtonSx, px: 3, mt: 1.5 }}
-                    >
-                      Edit submission
-                    </Button>
-                  </>
-                ) : (
-                  <Typography fontSize="0.9rem" color="text.primary" mt={0.5}>
-                    {documentsStatus.editableUntil
-                      ? "The time to make changes has ended."
-                      : "Please contact the hiring team if something needs to change."}
-                  </Typography>
-                )}
-              </>
-            ) : (
-              <>
-                <Typography fontSize="0.9rem" color="text.primary">
-                  Please submit the documents we need for your onboarding. The hiring team will
-                  contact you with the next steps.
-                </Typography>
-                <Button
-                  variant="contained"
-                  onClick={onSubmitDocuments}
-                  sx={{ ...pillButtonSx, px: 3, mt: 1.5 }}
-                >
-                  Submit documents
-                </Button>
-              </>
-            )}
+            </Box>
           </OutcomePanel>
+        )}
+
+        {application.status === ApplicationStatus.OfferAccepted && (
+          <Box id="documents">
+            <DocumentsSection
+              applicationId={application.id}
+              documents={documents}
+              applicant={applicant}
+              onChange={onDocumentsChange}
+              onRetry={onRetryDocuments}
+              onRefresh={onRefreshDocuments}
+            />
+          </Box>
         )}
 
         {application.status === ApplicationStatus.OfferDeclined && (

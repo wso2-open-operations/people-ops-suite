@@ -100,3 +100,57 @@ function otherCandidateLookupFailuresBecomeAServerError() {
         "test-request");
     test:assertEquals(failure?.body, {message: "failed"});
 }
+
+function peopleResponse(int status, json body) returns http:Response {
+    http:Response resp = new;
+    resp.statusCode = status;
+    resp.setJsonPayload(body);
+    return resp;
+}
+
+// What the People App sends for a body over its limit: a status and nothing else.
+function emptyPeopleResponse(int status) returns http:Response {
+    http:Response resp = new;
+    resp.statusCode = status;
+    resp.setBinaryPayload([]);
+    return resp;
+}
+
+@test:Config {}
+function testAConflictIsPassedOnWithItsMessage() {
+    json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError reply =
+        peopleReply(peopleResponse(409, {message: "x"}), "failed", "test-request");
+    test:assertTrue(reply is http:Conflict);
+    test:assertEquals((<http:Conflict>reply)?.body, {message: "x"});
+}
+
+@test:Config {}
+function testAnUnexpectedStatusBecomesAServerError() {
+    json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError reply =
+        peopleReply(peopleResponse(502, {message: "bad gateway"}), "failed", "test-request");
+    test:assertTrue(reply is http:InternalServerError);
+    test:assertEquals((<http:InternalServerError>reply)?.body, {message: "failed"});
+}
+
+@test:Config {}
+function testTooLargeIsPassedOn() {
+    json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError reply =
+        peopleReply(peopleResponse(413, {message: "Too big"}), "failed", "test-request");
+    test:assertTrue(reply is http:PayloadTooLarge);
+    test:assertEquals((<http:PayloadTooLarge>reply)?.body, {message: "Too big"});
+}
+
+@test:Config {}
+function testAnEmptyTooLargeReplyGetsAFixedMessage() {
+    json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError reply =
+        peopleReply(emptyPeopleResponse(413), "failed", "test-request");
+    test:assertTrue(reply is http:PayloadTooLarge);
+    test:assertEquals((<http:PayloadTooLarge>reply)?.body, {message: "Each file can be up to 10 MB."});
+}
+
+@test:Config {}
+function testAnOkReplyIsPassedOn() {
+    json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError reply =
+        peopleReply(peopleResponse(200, {status: "open"}), "failed", "test-request");
+    test:assertEquals(reply, {status: "open"});
+}

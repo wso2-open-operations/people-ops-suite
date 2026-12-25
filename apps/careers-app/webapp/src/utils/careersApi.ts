@@ -19,11 +19,11 @@ import {
   Application,
   ApplicationInterview,
   CandidateProfile,
-  DocumentRequirements,
-  DocumentsStatus,
   EditableProfileFields,
   OfferAnswer,
   OfferLetter,
+  OnboardingDocuments,
+  OnboardingEmail,
   PersonalDetails,
 } from "@/types/types";
 import { AppConfig } from "@config/config";
@@ -34,6 +34,7 @@ import {
   OFFER_NOT_FOUND_ERROR,
 } from "@config/constant";
 import { APIService } from "@utils/apiService";
+import { bytesToBase64 } from "@utils/base64";
 
 // The calls to the careers backend. Each goes through the app's one HTTP client, which adds the candidate's ID token
 // and renews it when the backend refuses it.
@@ -99,44 +100,85 @@ export async function fetchOfferLetter(applicationId: string): Promise<OfferLett
   }
 }
 
+// The onboarding email the candidate was sent for an accepted offer; null until it is sent.
+export async function fetchOnboardingEmail(applicationId: string): Promise<OnboardingEmail | null> {
+  try {
+    return (await api().get<OnboardingEmail>(`${applicationUrl(applicationId)}/onboarding-email`))
+      .data;
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+    throw error;
+  }
+}
+
 // The interviews of one of the candidate's applications, in the order they take place.
 export async function fetchInterviews(applicationId: string): Promise<ApplicationInterview[]> {
   return (await api().get<ApplicationInterview[]>(`${applicationUrl(applicationId)}/interviews`))
     .data;
 }
 
-// Whether the candidate has submitted the documents for one of their accepted offers, whether they can still change
-// them, and what they saved.
-export async function fetchDocumentsStatus(applicationId: string): Promise<DocumentsStatus> {
-  return (await api().get<DocumentsStatus>(`${applicationUrl(applicationId)}/documents`)).data;
-}
-
-// How long a submission waits for the reply.
+// How long an upload waits for the reply.
 const DOCUMENT_UPLOAD_TIMEOUT_MS = 120_000;
 
-// The documents a candidate is asked for, and the limits every file must meet.
-export async function fetchDocumentRequirements(): Promise<DocumentRequirements> {
-  return (await api().get<DocumentRequirements>(`${AppConfig.serviceUrls.documents}/requirements`))
-    .data;
+const documentsUrl = (applicationId: string) => `${applicationUrl(applicationId)}/documents`;
+
+// The new joiner's documents step for one of their accepted offers: its status, saved details and uploaded files.
+export async function fetchOnboardingDocuments(
+  applicationId: string,
+): Promise<OnboardingDocuments> {
+  return (await api().get<OnboardingDocuments>(documentsUrl(applicationId))).data;
 }
 
-// Sends the chosen files, one per requested document, with the details and the declaration.
-export async function submitDocuments(
+// Saves the personal details. Each of these calls answers with the documents as they are afterwards.
+export async function savePersonalDetails(
   applicationId: string,
-  files: Record<string, File>,
   details: PersonalDetails,
-  changing = false,
-): Promise<void> {
-  const form = new FormData();
-  form.append("declaration", "true");
-  // The details go as one block.
-  form.append("details", JSON.stringify(details));
-  // Each file is sent under its document key, not its own name.
-  Object.entries(files).forEach(([key, file]) => form.append(key, file, key));
-  const url = `${applicationUrl(applicationId)}/documents`;
-  const options = { timeout: DOCUMENT_UPLOAD_TIMEOUT_MS };
-  // A first submission is a POST; a change is a PUT that carries only the replaced files.
-  await (changing ? api().put(url, form, options) : api().post(url, form, options));
+): Promise<OnboardingDocuments> {
+  return (
+    await api().put<OnboardingDocuments>(`${documentsUrl(applicationId)}/personal-details`, details)
+  ).data;
+}
+
+// Uploads one file as JSON with its name and its bytes in base64, because Cloudflare challenges a request body of raw
+// binary. replace is true when a file of that name is already there. onProgress hears the share of the request sent so
+// far, from 0 to 1, when the browser knows its size.
+export async function uploadDocument(
+  applicationId: string,
+  file: File,
+  replace: boolean,
+  onProgress?: (share: number) => void,
+): Promise<OnboardingDocuments> {
+  const content = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+  return (
+    await api().post<OnboardingDocuments>(
+      `${documentsUrl(applicationId)}/files`,
+      { name: file.name, content },
+      {
+        timeout: DOCUMENT_UPLOAD_TIMEOUT_MS,
+        ...(replace ? { params: { replace: true } } : {}),
+        onUploadProgress: ({ progress }) => {
+          if (progress !== undefined) onProgress?.(progress);
+        },
+      },
+    )
+  ).data;
+}
+
+// Deletes an uploaded file by its name, sent as one path segment.
+export async function deleteDocument(
+  applicationId: string,
+  name: string,
+): Promise<OnboardingDocuments> {
+  return (
+    await api().delete<OnboardingDocuments>(
+      `${documentsUrl(applicationId)}/files/${encodeURIComponent(name)}`,
+    )
+  ).data;
+}
+
+// Marks the documents step complete, ready for HR to verify.
+export async function completeDocuments(applicationId: string): Promise<OnboardingDocuments> {
+  return (await api().post<OnboardingDocuments>(`${documentsUrl(applicationId)}/complete`)).data;
 }
 
 // The signed-in candidate's own applications.

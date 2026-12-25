@@ -21,7 +21,7 @@ import { useState } from "react";
 import type { OfferAnswer } from "@/types/types";
 import StatusDialog from "@component/common/StatusDialog";
 import { dialogCancelButtonSx, dialogConfirmButtonSx } from "@utils/styles";
-import { SelectInput, TextInput } from "@view/documents/FormInputs";
+import { SelectInput, TextInput } from "@view/applications/components/FormInputs";
 
 const MAX_COMMENT_LENGTH = 1000;
 

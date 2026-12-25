@@ -1,5 +1,8 @@
 isMaintenanceMode = false
 
+[people.authorization]
+careersAppClientId = ""
+
 [people.authorization.authorizedRoles]
 EMPLOYEE_ROLE = ""
 ADMIN_ROLE = ""
@@ -7,6 +10,7 @@ SERVICE_DESK_ROLE = ""
 EMPLOYEE_VIEW_ROLE = ""
 RESIGNATION_ROLE = ""
 QR_EXPORT_ROLE = ""
+RECRUITMENT_ROLE = ""
 EXTERNAL_USER_ROLES = [];
 
 [people.database.dbConfig]
@@ -36,6 +40,46 @@ maxConnectionLifeTime =
 minIdleConnections = 
 connectTimeout = 
 sslMode = "PREFERRED"
+
+# The ATS database (hris), read by New Joiners. Use a read-only user with SELECT on
+# hris_offer, hris_candidate_vacancy, hris_candidate, hris_vacancy and
+# hris_job_requisition only.
+[people.ats.atsDbConfig]
+host = ""
+user = ""
+password = ""
+database = ""
+port = 
+maxOpenConnections = 
+# Keep maxConnectionLifeTime below the HRIS server's wait_timeout (300s at the
+# time of writing) and minIdleConnections at 0. The pool must retire a
+# connection before the server closes it, or a query after an idle period
+# fails with "No operations allowed after connection closed" (SQL state 08003).
+maxConnectionLifeTime = 
+minIdleConnections = 
+connectTimeout = 
+sslMode = "PREFERRED"
+
+# The Google account that keeps onboarding files in Google Drive: its OAuth client and refresh
+# token, granted the full Drive scope. Keep the account for the People App alone: the scope reaches
+# every file it owns.
+# Left empty, the People App still starts and only the file calls fail.
+[people.drive.driveConfig]
+clientId = ""
+clientSecret = ""
+refreshToken = ""
+
+# The address onboarding emails are sent from. Left empty, the People App still starts and only
+# sending an onboarding email fails.
+[people.onboarding]
+careersAppUrl = ""
+onboardingEmailFrom = ""
+# The ID of the Drive folder holding each onboarding email template's folder of attachments. Only
+# the account above can open it.
+templatesDriveId = ""
+# The ID of the Drive folder holding each new joiner's folder of uploaded documents. Only the
+# account above can open it.
+documentsDriveId = ""
 
 [people.wso2_coin]
 masterWalletAddress = ""
@@ -81,6 +125,10 @@ appName = ""
 emailServiceEndpoint = ""
 to = [""]
 from = ""
+# Debug mode, for staging: when this holds an address, every email the People App sends goes only
+# to these addresses, with no cc, and its subject starts with "[DEBUG → <real to>, cc <real cc>]".
+# Leave it empty in production.
+debugRecipients = []
 
 [people.email.emailServiceConfig.oauthConfig]
 tokenUrl = ""

@@ -123,6 +123,9 @@ dependencies = [
 	{org = "ballerina", name = "jballerina.java"},
 	{org = "ballerina", name = "lang.value"}
 ]
+modules = [
+	{org = "ballerina", packageName = "io", moduleName = "io"}
+]
 
 [[package]]
 org = "ballerina"
@@ -163,6 +166,9 @@ version = "0.0.0"
 dependencies = [
 	{org = "ballerina", name = "jballerina.java"},
 	{org = "ballerina", name = "lang.__internal"}
+]
+modules = [
+	{org = "ballerina", packageName = "lang.array", moduleName = "lang.array"}
 ]
 
 [[package]]
@@ -363,6 +369,9 @@ version = "2.6.6"
 dependencies = [
 	{org = "ballerina", name = "jballerina.java"}
 ]
+modules = [
+	{org = "ballerina", packageName = "url", moduleName = "url"}
+]
 
 [[package]]
 org = "ballerina"
@@ -468,18 +477,21 @@ modules = [
 [[package]]
 org = "wso2_open_operations"
 name = "people"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
 	{org = "ballerina", name = "constraint"},
 	{org = "ballerina", name = "data.csv"},
 	{org = "ballerina", name = "http"},
+	{org = "ballerina", name = "io"},
 	{org = "ballerina", name = "jwt"},
+	{org = "ballerina", name = "lang.array"},
 	{org = "ballerina", name = "lang.regexp"},
 	{org = "ballerina", name = "log"},
 	{org = "ballerina", name = "mime"},
 	{org = "ballerina", name = "sql"},
 	{org = "ballerina", name = "test"},
 	{org = "ballerina", name = "time"},
+	{org = "ballerina", name = "url"},
 	{org = "ballerina", name = "uuid"},
 	{org = "ballerinai", name = "observe"},
 	{org = "ballerinai", name = "transaction"},
@@ -489,9 +501,13 @@ dependencies = [
 ]
 modules = [
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people"},
+	{org = "wso2_open_operations", packageName = "people", moduleName = "people.ats"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.authorization"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.database"},
+	{org = "wso2_open_operations", packageName = "people", moduleName = "people.documents"},
+	{org = "wso2_open_operations", packageName = "people", moduleName = "people.drive"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.email"},
+	{org = "wso2_open_operations", packageName = "people", moduleName = "people.onboarding"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.promotion"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.qr"},
 	{org = "wso2_open_operations", packageName = "people", moduleName = "people.scim"},

@@ -13,11 +13,25 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
-import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import {
+  AxiosError,
+  type AxiosProgressEvent,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APIService } from "@utils/apiService";
-import { fetchOfferLetter, respondToOffer } from "@utils/careersApi";
+import {
+  completeDocuments,
+  deleteDocument,
+  fetchOfferLetter,
+  fetchOnboardingDocuments,
+  fetchOnboardingEmail,
+  respondToOffer,
+  savePersonalDetails,
+  uploadDocument,
+} from "@utils/careersApi";
 
 // The calls read the app's config when they load, which needs a browser window.
 vi.mock("@config/config", () => ({
@@ -25,7 +39,6 @@ vi.mock("@config/config", () => ({
     serviceUrls: {
       candidates: "/candidates",
       applications: "/applications",
-      documents: "/documents",
     },
   },
 }));
@@ -50,6 +63,15 @@ const sent = () => {
     token: config.headers.get("Authorization"),
   };
 };
+
+// A browser's report of how much of an upload was sent.
+const progressEvent = (event: Partial<AxiosProgressEvent>): AxiosProgressEvent => ({
+  loaded: 0,
+  bytes: 0,
+  upload: true,
+  lengthComputable: true,
+  ...event,
+});
 
 beforeEach(() => {
   adapter.mockReset();
@@ -116,5 +138,98 @@ describe("an offer letter", () => {
   it("is null when the application has none", async () => {
     respondWith(404);
     await expect(fetchOfferLetter("a1")).resolves.toBeNull();
+  });
+});
+
+describe("the onboarding email", () => {
+  it("loads it from the onboarding email address", async () => {
+    const email = { subject: "Welcome", body: "<p>Hi</p>", attachments: ["form.docx"] };
+    respondWith(200, email);
+    await expect(fetchOnboardingEmail("a1")).resolves.toEqual(email);
+    expect(sent()).toMatchObject({ method: "get", url: "/applications/a1/onboarding-email" });
+  });
+
+  it("is null until it is sent", async () => {
+    respondWith(404);
+    await expect(fetchOnboardingEmail("a1")).resolves.toBeNull();
+  });
+});
+
+describe("the onboarding documents", () => {
+  const docs = { status: "IN_PROGRESS", personalDetails: null, files: [] };
+  beforeEach(() => {
+    respondWith(200, docs);
+  });
+
+  it("loads them from the documents address", async () => {
+    await expect(fetchOnboardingDocuments("a1")).resolves.toEqual(docs);
+    expect(sent()).toMatchObject({ method: "get", url: "/applications/a1/documents" });
+  });
+
+  it("saves the personal details as a JSON body", async () => {
+    const details = { title: "Ms" } as never;
+    await savePersonalDetails("a1", details);
+    expect(sent()).toMatchObject({
+      method: "put",
+      url: "/applications/a1/documents/personal-details",
+      body: details,
+    });
+  });
+
+  it("uploads a file as JSON with its name and its base64 content, with no replace flag for a new one", async () => {
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false);
+    const [config] = adapter.mock.calls[0];
+    expect(config.method).toBe("post");
+    expect(config.url).toBe("/applications/a1/documents/files");
+    expect(config.params).toBeUndefined();
+    expect(config.timeout).toBe(120_000);
+    const body = typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+    expect(body).toEqual({ name: "id.pdf", content: "eA==" });
+  });
+
+  it("asks to replace a file that exists", async () => {
+    await uploadDocument("a1", new File(["x"], "id.pdf"), true);
+    expect(adapter.mock.calls[0][0].params).toEqual({ replace: true });
+  });
+
+  it("reports the share of the file sent as it uploads", async () => {
+    adapter.mockImplementation(async (config) => {
+      config.onUploadProgress?.(progressEvent({ loaded: 1, total: 4, progress: 0.25 }));
+      config.onUploadProgress?.(progressEvent({ loaded: 4, total: 4, progress: 1 }));
+      return { data: null, status: 200, statusText: "200", headers: {}, config };
+    });
+    const shares: number[] = [];
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false, (share) => shares.push(share));
+    expect(shares).toEqual([0.25, 1]);
+  });
+
+  it("reports no share when the size of the upload is unknown", async () => {
+    adapter.mockImplementation(async (config) => {
+      config.onUploadProgress?.(progressEvent({ loaded: 1, lengthComputable: false }));
+      return { data: null, status: 200, statusText: "200", headers: {}, config };
+    });
+    const shares: number[] = [];
+    await uploadDocument("a1", new File(["x"], "id.pdf"), false, (share) => shares.push(share));
+    expect(shares).toEqual([]);
+  });
+
+  it("deletes a file by its name as one encoded path segment", async () => {
+    await deleteDocument("a1", "my id/scan.pdf");
+    expect(sent()).toMatchObject({
+      method: "delete",
+      url: "/applications/a1/documents/files/my%20id%2Fscan.pdf",
+    });
+  });
+
+  it("marks them complete", async () => {
+    await completeDocuments("a1");
+    expect(sent()).toMatchObject({ method: "post", url: "/applications/a1/documents/complete" });
+  });
+
+  it("keeps the backend's message when it answers 409", async () => {
+    respondWith(409, { message: "These documents have been verified" });
+    await expect(completeDocuments("a1")).rejects.toMatchObject({
+      response: { status: 409, data: { message: "These documents have been verified" } },
+    });
   });
 });

@@ -246,54 +246,54 @@ CREATE TABLE `personal_info` (
   `updated_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 );
 
--- Recruit table
+-- Recruit table: what the People App keeps about each new joiner, one row per ATS application
 CREATE TABLE `recruit` (
-  `id` INT PRIMARY KEY AUTO_INCREMENT,
-  `first_name` VARCHAR(255) NOT NULL,
-  `last_name` VARCHAR(255) NOT NULL,
-  `work_email` VARCHAR(254) NULL,
-  `date_of_join` DATE NOT NULL,
-  `probation_end_date` DATE NULL,
-  `agreement_end_date` DATE NULL,
-  `employment_location` VARCHAR(255) NULL,
-  `work_location` VARCHAR(100) NULL,
-  `reports_to` VARCHAR(254) NULL,
-  `manager_email` VARCHAR(254) NULL,
-  `compensation` JSON NULL,
-  `additional_comments` BLOB NULL,
-  `status` VARCHAR(255) NOT NULL,
+  `id` INT NOT NULL AUTO_INCREMENT,
+  -- The ATS application (hris_candidate_vacancy.candidate_vacancy_id), which keeps its ID when an
+  -- offer is resent
+  `candidate_vacancy_id` INT NOT NULL,
+  -- The onboarding email: HR's draft {subject, body, cc}, or once sent, the email as it went out
+  -- {candidateVacancyId, to, cc, subject, body, attachments: [{name, size}]}. NULL when nothing is saved.
+  `onboarding_email` JSON NULL,
+  -- 'DRAFT' or 'SENT'; NULL when nothing is saved. A sent email is never changed.
+  `onboarding_email_status` VARCHAR(10) NULL,
+  `onboarding_email_sent_by` VARCHAR(254) NULL,
+  `onboarding_email_sent_on` TIMESTAMP(6) NULL,
+  -- The personal details form the new joiner filled in. NULL until they save it.
+  `personal_details` JSON NULL,
+  -- 'IN_PROGRESS', 'READY' or 'VERIFIED'; NULL until the new joiner starts. Only after the
+  -- onboarding email is sent.
+  `documents_status` VARCHAR(12) NULL,
+  `documents_verified_by` VARCHAR(254) NULL,
+  `documents_verified_on` TIMESTAMP(6) NULL,
+  -- Link to the new joiner's Google Drive folder, made on their first upload. NULL until then.
+  `documents_folder` VARCHAR(500) NULL,
   `created_by` VARCHAR(254) NOT NULL,
   `created_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   `updated_by` VARCHAR(254) NOT NULL,
   `updated_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  `business_unit` INT NOT NULL,
-  `unit` INT NULL,
-  `team` INT NOT NULL,
-  `sub_team` INT NOT NULL,
-  `company` INT NOT NULL,
-  `office` INT NOT NULL,
-  `employment_type` INT NOT NULL,
-  `designation_id` INT NOT NULL,
-  `personal_info_id` INT NULL,
-  CONSTRAINT `fk_recruit_personal_info`
-    FOREIGN KEY (`personal_info_id`) REFERENCES `personal_info` (`id`),
-  CONSTRAINT `fk_recruit_bu`
-    FOREIGN KEY (`business_unit`) REFERENCES `business_unit` (`id`),
-  CONSTRAINT `fk_recruit_team`
-    FOREIGN KEY (`team`) REFERENCES `team` (`id`),
-  CONSTRAINT `fk_recruit_subteam`
-    FOREIGN KEY (`sub_team`) REFERENCES `sub_team` (`id`),
-  CONSTRAINT `fk_recruit_unit`
-    FOREIGN KEY (`unit`) REFERENCES `unit` (`id`),
-  CONSTRAINT `fk_recruit_company`
-    FOREIGN KEY (`company`) REFERENCES `company` (`id`),
-  CONSTRAINT `fk_recruit_office`
-    FOREIGN KEY (`office`) REFERENCES `office` (`id`),
-  CONSTRAINT `fk_recruit_designation`
-    FOREIGN KEY (`designation_id`) REFERENCES `designation` (`id`),
-  CONSTRAINT `fk_recruit_employment_type`
-    FOREIGN KEY (`employment_type`) REFERENCES `employment_type` (`id`)
-);
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_recruit_candidate_vacancy` (`candidate_vacancy_id`),
+  CONSTRAINT `chk_recruit_onboarding_email_status`
+    CHECK (`onboarding_email_status` IN ('DRAFT', 'SENT')),
+  -- A status always has its email, and an email always has its status
+  CONSTRAINT `chk_recruit_onboarding_email_saved`
+    CHECK ((`onboarding_email_status` IS NULL) = (`onboarding_email` IS NULL)),
+  -- Who sent it and when are set together, exactly when it is sent
+  CONSTRAINT `chk_recruit_onboarding_email_sent`
+    CHECK ((`onboarding_email_status` <=> 'SENT') = (`onboarding_email_sent_by` IS NOT NULL)
+       AND (`onboarding_email_status` <=> 'SENT') = (`onboarding_email_sent_on` IS NOT NULL)),
+  CONSTRAINT `chk_recruit_documents_status`
+    CHECK (`documents_status` IN ('IN_PROGRESS', 'READY', 'VERIFIED')),
+  -- Who verified and when are set together, exactly when verified
+  CONSTRAINT `chk_recruit_documents_verified`
+    CHECK ((`documents_status` <=> 'VERIFIED') = (`documents_verified_by` IS NOT NULL AND `documents_verified_on` IS NOT NULL)),
+  -- Documents open only once the onboarding email is sent
+  CONSTRAINT `chk_recruit_documents_open`
+    CHECK (`documents_status` IS NULL OR `onboarding_email_status` <=> 'SENT'),
+  CONSTRAINT `chk_recruit_documents_folder`
+    CHECK (`documents_folder` IS NULL OR `documents_folder` LIKE 'https://drive.google.com/drive/folders/%')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- House table
 CREATE TABLE `house` (
@@ -460,6 +460,9 @@ CREATE TABLE `companies_allowed_locations` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `company_id` INT NOT NULL,
   `allowed_location` VARCHAR(255) NOT NULL,
+  -- Code the ATS records an offer's country as (hris_offer.offer_country), e.g. 'LK';
+  -- set on active locations only, and shared by a country's rows under each company
+  `country_code` VARCHAR(8) NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `probation_period` tinyint unsigned DEFAULT NULL,
   -- IANA timezone the location's employees' dates are read in, e.g. 'Asia/Colombo'
@@ -472,9 +475,38 @@ CREATE TABLE `companies_allowed_locations` (
   UNIQUE KEY `uk_cal_company_location` (`company_id`, `allowed_location`),
   KEY `idx_cal_company_id` (`company_id`),
   KEY `idx_cal_location` (`allowed_location`),
+  KEY `idx_cal_country_code` (`country_code`),
   CONSTRAINT `fk_cal_company`
     FOREIGN KEY (`company_id`) REFERENCES `company` (`id`)
     ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- Onboarding email templates: the onboarding email for each country and employment type
+CREATE TABLE `onboarding_email_templates` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  -- The offer's country, as the ATS records it (hris_offer.offer_country), e.g. 'LK'
+  `country_code` VARCHAR(8) NOT NULL,
+  -- The job requisition's employment type (hris_job_requisition.jr_employment_type):
+  -- 'Internship', 'Permanent' or 'Consultancy'
+  `employment_type` VARCHAR(50) NOT NULL,
+  -- Subject line, e.g. 'Welcome Aboard - <!-- [FIRST_NAME] --> <!-- [LAST_NAME] --> (Intern)'
+  `subject` VARCHAR(255) NOT NULL,
+  -- HTML body, with placeholders such as <!-- [FIRST_NAME] -->
+  `template` MEDIUMTEXT NOT NULL,
+  -- Link to the template's Google Drive folder, made when it gets its first file. NULL until then.
+  `document_link` VARCHAR(500) NULL,
+  -- Addresses copied on the email, comma-separated, e.g. 'offers@choreolabs.com'
+  `cc` VARCHAR(500) NULL,
+  -- Work email of the person responsible for this country and employment type
+  `recruiter` VARCHAR(254) NULL,
+  `created_by` VARCHAR(254) NOT NULL,
+  `created_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  `updated_by` VARCHAR(254) NOT NULL,
+  `updated_on` TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_oet_country_employment_type` (`country_code`, `employment_type`),
+  CONSTRAINT `chk_oet_document_link`
+    CHECK (`document_link` IS NULL OR `document_link` LIKE 'https://drive.google.com/drive/folders/%')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Parking floor table

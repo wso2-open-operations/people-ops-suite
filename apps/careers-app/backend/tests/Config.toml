@@ -7,11 +7,8 @@ tokenUrl = "http://localhost:9098/token"
 clientId = "test-client"
 clientSecret = "test-secret"
 
-[careers_app.documents]
-documentsEnabled = true
-
-[careers_app.documents.storageConfig]
-baseUrl = "http://localhost:10000"
-container = "test-container"
-sasToken = "sv=test&sig=test"
-
+[careers_app.people.peopleAppConfig]
+baseUrl = "http://localhost:1"
+tokenUrl = "http://localhost:1/token"
+clientId = "test-client-id"
+clientSecret = "test-client-secret"

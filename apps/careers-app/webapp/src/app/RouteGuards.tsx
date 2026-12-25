@@ -49,8 +49,8 @@ export const CareersSiteRedirect = () => {
   return <PreLoader isLoading message="Taking you to the careers page ..." />;
 };
 
-// While the documents step is closed, an address that opens it goes back to the application.
-export const DocumentsNotOpen = () => {
+// The old address of the documents page: the documents are now a step on the application's own page.
+export const DocumentsForward = () => {
   const { id } = useParams<{ id: string }>();
-  return <Navigate to={`/applications/${id}`} replace />;
+  return <Navigate to={{ pathname: `/applications/${id}`, hash: "documents" }} replace />;
 };

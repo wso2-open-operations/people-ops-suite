@@ -14,12 +14,13 @@
 // specific language governing permissions and limitations
 // under the License.
 
-import wso2/careers_app.documents;
 import wso2/careers_app.jwt;
+import wso2/careers_app.people;
 import wso2/careers_app.types;
 import wso2/careers_app.vacancy;
 
 import ballerina/http;
+import ballerina/io;
 import ballerina/log;
 
 # Whether the request declares a body larger than the limit. The listener's own limit still applies to a request
@@ -33,7 +34,7 @@ isolated function exceeds(http:Request req, int maxBytes) returns boolean {
     return false;
 }
 
-service http:InterceptableService / on new http:Listener(9090, requestLimits = {maxEntityBodySize: documents:MAX_REQUEST_BYTES}) {
+service http:InterceptableService / on new http:Listener(9090, requestLimits = {maxEntityBodySize: people:MAX_UPLOAD_BYTES}) {
 
     function init() {
         log:printInfo("Careers App backend started...");
@@ -118,14 +119,7 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         if caller !is jwt:CallerDetails {
             return caller;
         }
-        // The mail to the offers team lists the documents asked for, and lists none while the documents step is closed.
-        string[] requestedDocuments = [];
-        if documents:documentsEnabled {
-            requestedDocuments = from documents:DocumentSpec document in documents:REQUIRED_DOCUMENTS
-                where document.required
-                select document.label;
-        }
-        http:Response|error resp = vacancy:answerOffer(caller.email, applicationId, answer, requestedDocuments, requestId);
+        http:Response|error resp = vacancy:answerOffer(caller.email, applicationId, answer, [], requestId);
         if resp is error {
             return candidateFailure(resp, "Failed to record your answer", requestId);
         }
@@ -193,191 +187,177 @@ service http:InterceptableService / on new http:Listener(9090, requestLimits = {
         return <http:InternalServerError>{body: {message: "Failed to load your offer"}};
     }
 
-    # Whether the signed-in candidate has submitted the documents for one of their own accepted offers, whether they
-    # can still change them and until when, and, when they have submitted, what they saved.
+    # The signed-in candidate's onboarding documents step for one of their own accepted offers: their saved details,
+    # uploaded files and status, read from the People App.
     resource function get applications/[string applicationId]/documents(http:RequestContext ctx)
-            returns json|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError {
-        if !documents:documentsEnabled {
-            return <http:NotFound>{body: {message: "Not available"}};
-        }
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
         string requestId = types:requestIdOf(ctx);
-        if !types:isValidNumericId(applicationId) {
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:InternalServerError caller =
-            callerOf(ctx, requestId);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
         if caller !is jwt:CallerDetails {
             return caller;
         }
-        // The submission is read while the ATS is asked about the application, and is used only once the application
-        // is known to be an accepted offer of the caller's own.
-        future<documents:SubmissionStatus|error> read = start documents:submissionStatus(applicationId);
-        boolean|error accepted = vacancy:isOfferAccepted(caller.email, applicationId, requestId);
-        if accepted is error {
-            return candidateFailure(accepted, "Failed to check the application", requestId);
-        }
-        if !accepted {
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-        documents:SubmissionStatus|error status = wait read;
-        if status is error {
-            return candidateFailure(status, "Failed to check the submission", requestId);
-        }
-        return status.toJson();
+        return peopleReply(people:getDocuments(applicationId, caller.email, requestId),
+            "Failed to load your documents", requestId);
     }
 
-    # The documents asked for after an offer is accepted, and the limits each file must meet.
-    resource function get documents/requirements() returns json|http:NotFound {
-        if !documents:documentsEnabled {
-            return <http:NotFound>{body: {message: "Not available"}};
-        }
-        return {
-            documents: documents:REQUIRED_DOCUMENTS.toJson(),
-            maxFiles: documents:MAX_FILES,
-            maxFileBytes: documents:MAX_FILE_BYTES,
-            maxTotalBytes: documents:MAX_TOTAL_BYTES,
-            tshirtSizes: documents:TSHIRT_SIZES,
-            titles: documents:TITLES,
-            genders: documents:GENDERS,
-            civilStatuses: documents:CIVIL_STATUSES,
-            dependantRelationships: documents:DEPENDANT_RELATIONSHIPS,
-            maxDependants: documents:MAX_DEPENDANTS,
-            maxEmergencyContacts: documents:MAX_EMERGENCY_CONTACTS
-        };
-    }
-
-    # Stores the signed-in candidate's onboarding documents for one of their own applications whose offer is accepted.
-    resource function post applications/[string applicationId]/documents(http:Request req, http:RequestContext ctx)
-            returns http:Created|http:BadRequest|http:Unauthorized|http:Forbidden|http:NotFound|http:Conflict
-                |http:InternalServerError {
-        if !documents:documentsEnabled {
-            return <http:NotFound>{body: {message: "Not available"}};
-        }
+    # The onboarding email the signed-in candidate was sent for one of their own accepted offers, read from the
+    # People App: its subject, body and the names of the files attached. 404 until it is sent.
+    resource function get applications/[string applicationId]/onboarding\-email(http:RequestContext ctx)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
         string requestId = types:requestIdOf(ctx);
-        if !types:isValidNumericId(applicationId) {
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-        jwt:AsgardeoJwt|error user = jwt:getUser(ctx);
-        if user is error {
-            return <http:Forbidden>{body: {message: "The caller could not be identified"}};
-        }
-        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:InternalServerError caller =
-            callerOf(ctx, requestId);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
         if caller !is jwt:CallerDetails {
             return caller;
         }
-
-        // The application is looked up through the caller's own email, so an id from the client is never trusted.
-        string?|error candidateName = vacancy:acceptedApplicantName(caller.email, applicationId, requestId);
-        if candidateName is error {
-            return candidateFailure(candidateName, "Failed to check the application", requestId);
-        }
-        if candidateName is () {
-            log:printWarn("Documents refused: not an accepted offer of the caller", outcome = "refused",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-
-        if exceeds(req, documents:MAX_REQUEST_BYTES) {
-            return <http:BadRequest>{body: {message: "The documents are too large."}};
-        }
-        documents:Submission|string parsed = documents:parseDocuments(req);
-        if parsed is string {
-            log:printWarn("Documents refused: the files were not valid", outcome = "invalid",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:BadRequest>{body: {message: parsed}};
-        }
-
-        documents:SubmitOutcome|error stored = documents:storeDocuments(applicationId, parsed, candidateName, requestId);
-        if stored is error {
-            return candidateFailure(stored, "Failed to store the documents", requestId);
-        }
-        if stored == documents:IN_PROGRESS {
-            log:printWarn("Documents refused: another submission is in progress", outcome = "in-progress",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:Conflict>{
-                body: {message: "Your documents are already being submitted. Please wait a moment and check the application."}
-            };
-        }
-        if stored == documents:ALREADY_SUBMITTED {
-            log:printWarn("Documents refused: already submitted", outcome = "duplicate",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:Conflict>{body: {message: "Your documents were already submitted for this application."}};
-        }
-        log:printInfo("Onboarding documents stored", outcome = "stored", applicationId = applicationId,
-            subject = user.sub, files = parsed.documents.length(), requestId = requestId);
-        return <http:Created>{body: {message: "Documents submitted"}};
+        return peopleReply(people:getOnboardingEmail(applicationId, caller.email, requestId),
+            "Failed to load your onboarding email", requestId);
     }
 
-    # Changes what the signed-in candidate submitted, until the deadline: the details are replaced, and so are the
-    # files they send. A file they do not send stays as it was.
-    resource function put applications/[string applicationId]/documents(http:Request req, http:RequestContext ctx)
-            returns http:Ok|http:BadRequest|http:Unauthorized|http:Forbidden|http:NotFound|http:Conflict
-                |http:InternalServerError {
-        if !documents:documentsEnabled {
-            return <http:NotFound>{body: {message: "Not available"}};
-        }
+    # Saves the signed-in candidate's personal details.
+    resource function put applications/[string applicationId]/documents/personal\-details(http:RequestContext ctx,
+            @http:Payload json details)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
         string requestId = types:requestIdOf(ctx);
-        if !types:isValidNumericId(applicationId) {
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-        jwt:AsgardeoJwt|error user = jwt:getUser(ctx);
-        if user is error {
-            return <http:Forbidden>{body: {message: "The caller could not be identified"}};
-        }
-        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:InternalServerError caller =
-            callerOf(ctx, requestId);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
         if caller !is jwt:CallerDetails {
             return caller;
         }
-
-        // The application is looked up through the caller's own email, so an id from the client is never trusted.
-        string?|error candidateName = vacancy:acceptedApplicantName(caller.email, applicationId, requestId);
-        if candidateName is error {
-            return candidateFailure(candidateName, "Failed to check the application", requestId);
-        }
-        if candidateName is () {
-            log:printWarn("Changes refused: not an accepted offer of the caller", outcome = "refused",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:NotFound>{body: {message: "Application not found"}};
-        }
-        [documents:Manifest, string]?|error loaded = documents:loadManifest(applicationId);
-        if loaded is error {
-            return candidateFailure(loaded, "Failed to read the submission", requestId);
-        }
-        if loaded is () {
-            return <http:NotFound>{body: {message: "There is nothing to change yet. Submit your documents first."}};
-        }
-        // The time to change a submission is only ever checked here, on the backend, so the page cannot extend it.
-        if !documents:canEdit(loaded[0]) {
-            log:printWarn("Changes refused: the time to change them has ended", outcome = "closed",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:Forbidden>{body: {message: "The time to change your documents has ended."}};
-        }
-
-        if exceeds(req, documents:MAX_REQUEST_BYTES) {
-            return <http:BadRequest>{body: {message: "The documents are too large."}};
-        }
-        documents:Submission|string parsed = documents:parseDocuments(req, loaded[0].files.keys());
-        if parsed is string {
-            log:printWarn("Changes refused: the files were not valid", outcome = "invalid",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:BadRequest>{body: {message: parsed}};
-        }
-
-        boolean|error saved = documents:saveChanges(applicationId, loaded[0], loaded[1], parsed, requestId);
-        if saved is error {
-            return candidateFailure(saved, "Failed to save the changes", requestId);
-        }
-        if !saved {
-            log:printWarn("Changes refused: the submission changed in the meantime", outcome = "changed",
-                applicationId = applicationId, subject = user.sub, requestId = requestId);
-            return <http:Conflict>{body: {message: "Your submission was changed elsewhere. Reload the page and try again."}};
-        }
-        log:printInfo("Onboarding documents changed", outcome = "updated", applicationId = applicationId,
-            subject = user.sub, files = parsed.documents.length(), requestId = requestId);
-        return <http:Ok>{body: {message: "Changes saved"}};
+        return peopleReply(people:savePersonalDetails(applicationId, caller.email, details, requestId),
+            "Failed to save your details", requestId);
     }
+
+    # Uploads one file for the signed-in candidate, sent as JSON with its name and its content in base64. The People App
+    # decodes and checks the file; this service only passes it on.
+    resource function post applications/[string applicationId]/documents/files(http:Request req,
+            http:RequestContext ctx, boolean replace = false)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
+        string requestId = types:requestIdOf(ctx);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
+        if caller !is jwt:CallerDetails {
+            return caller;
+        }
+        if exceeds(req, people:MAX_UPLOAD_BYTES) {
+            return <http:PayloadTooLarge>{body: {message: TOO_LARGE_MESSAGE}};
+        }
+        stream<byte[], io:Error?>|error chunks = req.getByteStream();
+        if chunks is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
+        }
+        byte[]|error body = types:readUpTo(chunks, people:MAX_UPLOAD_BYTES);
+        if body is types:BodyTooLargeError {
+            return <http:PayloadTooLarge>{body: {message: TOO_LARGE_MESSAGE}};
+        }
+        string|error text = body is byte[] ? string:fromBytes(body) : body;
+        if text is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
+        }
+        people:FileUpload|error upload = text.fromJsonStringWithType();
+        if upload is error {
+            return <http:BadRequest>{body: {message: UNREADABLE_FILE_MESSAGE}};
+        }
+        return peopleReply(people:uploadFile(applicationId, caller.email, upload, replace, requestId),
+            "Failed to upload the file", requestId);
+    }
+
+    # Deletes one of the signed-in candidate's uploaded files. The name is the one path segment after files/. It is a
+    # rest parameter because Ballerina decodes a single path parameter twice, which breaks names holding a percent sign.
+    resource function delete applications/[string applicationId]/documents/files/[string... path](
+            http:RequestContext ctx)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
+        string requestId = types:requestIdOf(ctx);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
+        if caller !is jwt:CallerDetails {
+            return caller;
+        }
+        if path.length() != 1 || path[0] == "" {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        return peopleReply(people:deleteFile(applicationId, caller.email, path[0], requestId),
+            "Failed to delete the file", requestId);
+    }
+
+    # Marks the signed-in candidate's documents step as complete.
+    resource function post applications/[string applicationId]/documents/complete(http:RequestContext ctx)
+            returns json|http:Unauthorized|http:Forbidden|http:BadRequest|http:NotFound|http:Conflict
+                |http:PayloadTooLarge|http:InternalServerError {
+        string requestId = types:requestIdOf(ctx);
+        jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError caller =
+            acceptedCaller(ctx, applicationId, requestId);
+        if caller !is jwt:CallerDetails {
+            return caller;
+        }
+        return peopleReply(people:completeDocuments(applicationId, caller.email, requestId),
+            "Failed to complete your documents", requestId);
+    }
+}
+
+const string TOO_LARGE_MESSAGE = "Each file can be up to 10 MB.";
+const string UNREADABLE_FILE_MESSAGE = "The file could not be read.";
+
+# The caller, once the application is known to be an accepted offer of their own.
+isolated function acceptedCaller(http:RequestContext ctx, string applicationId, string requestId)
+        returns jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:NotFound|http:InternalServerError {
+    if !types:isValidNumericId(applicationId) {
+        return <http:NotFound>{body: {message: "Application not found"}};
+    }
+    jwt:CallerDetails|http:Unauthorized|http:Forbidden|http:InternalServerError caller = callerOf(ctx, requestId);
+    if caller !is jwt:CallerDetails {
+        return caller;
+    }
+    boolean|error accepted = vacancy:isOfferAccepted(caller.email, applicationId, requestId);
+    if accepted is error {
+        return candidateFailure(accepted, "Failed to check the application", requestId);
+    }
+    if !accepted {
+        return <http:NotFound>{body: {message: "Application not found"}};
+    }
+    return caller;
+}
+
+# Passes on a People App reply: the JSON of a 200, or the message of a 400, 404, 409 or 413. The People App answers an
+# oversized body with 413 and nothing in it, so a reply without a message gets a fixed one.
+isolated function peopleReply(http:Response|error resp, string failureMessage, string requestId)
+        returns json|http:BadRequest|http:NotFound|http:Conflict|http:PayloadTooLarge|http:InternalServerError {
+    if resp is error {
+        return candidateFailure(resp, failureMessage, requestId);
+    }
+    if resp.statusCode == http:STATUS_OK {
+        json|error documents = resp.getJsonPayload();
+        return documents is json ? documents : candidateFailure(documents, failureMessage, requestId);
+    }
+    string message = failureMessage;
+    json|error body = resp.getJsonPayload();
+    if body is map<json> && body["message"] is string {
+        message = <string>body["message"];
+    } else if resp.statusCode == http:STATUS_PAYLOAD_TOO_LARGE {
+        message = TOO_LARGE_MESSAGE;
+    }
+    match resp.statusCode {
+        http:STATUS_BAD_REQUEST => {
+            return <http:BadRequest>{body: {message}};
+        }
+        http:STATUS_NOT_FOUND => {
+            return <http:NotFound>{body: {message}};
+        }
+        http:STATUS_CONFLICT => {
+            return <http:Conflict>{body: {message}};
+        }
+        http:STATUS_PAYLOAD_TOO_LARGE => {
+            return <http:PayloadTooLarge>{body: {message}};
+        }
+    }
+    log:printError("The People App refused a documents request", status = resp.statusCode, requestId = requestId);
+    return <http:InternalServerError>{body: {message: failureMessage}};
 }
 
 isolated function profileReply(http:Response|error resp, string failureMessage, string requestId)

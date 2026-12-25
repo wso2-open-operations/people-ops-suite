@@ -14,10 +14,15 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import people.ats;
 import people.database;
+import people.documents;
+import people.drive;
+import people.onboarding;
 import people.promotion;
 
 import ballerina/constraint;
+import ballerina/http;
 
 # One field-level change as returned to the client.
 #
@@ -290,4 +295,80 @@ type BulkEmployeeCsvRow record {|
 public type AppConfig record {|
     # Whether maintenance mode is enabled
     boolean isMaintenanceMode = false;
+|};
+
+# A new joiner on the New Joiners list, with where their onboarding email stands.
+type NewJoinerListItem record {|
+    *ats:NewJoiner;
+    # The offer country's name from the active hiring locations, or () when none has its code
+    string? offerCountryName;
+    # `DRAFT` once HR has saved it, `SENT` once sent, or () when nothing is saved
+    string? onboardingEmailStatus;
+    # Where their documents step stands once the email is sent (`NOT_STARTED`, `IN_PROGRESS`, `READY`
+    # or `VERIFIED`), or () before
+    string? documentsStatus;
+|};
+
+# A new joiner's onboarding email filled in from their template, with the files it attaches.
+type BuiltOnboardingEmail record {|
+    # The email, filled in from the template
+    onboarding:OnboardingEmail email;
+    # The files in the template's folder
+    drive:DriveFile[] files;
+|};
+
+# Sending found the onboarding email already sent.
+type AlreadySentError distinct error;
+
+# A step of sending failed before the email went out. Its message is what HR is told.
+type SendStepError distinct error;
+
+# The onboarding email went out, but recording it as sent failed.
+type NotRecordedError distinct error;
+
+# The response to a send: the email as sent, with 200 rather than POST's usual 201.
+type OnboardingEmailSent record {|
+    *http:Ok;
+    # The email as sent
+    onboarding:OnboardingEmailView body;
+|};
+
+# What a candidate sends to upload a file: JSON with the file's name and its bytes in base64.
+type CandidateFileUpload record {|
+    # The file's name, as it should be stored
+    string name;
+    # The file's bytes in standard base64
+    string content;
+|};
+
+# A file a candidate uploaded, once its content is decoded.
+type UploadedFile record {|
+    # The file's name, as sent
+    string name;
+    # The file's bytes
+    byte[] content;
+|};
+
+# A candidate's change to their documents refused for a reason they are told: the error's message,
+# answered with its status.
+type DocumentsChangeError distinct error<DocumentsRefusal>;
+
+# The status a refused change to a candidate's documents answers with.
+type DocumentsRefusal record {|
+    # 400, 404 or 409
+    http:STATUS_BAD_REQUEST|http:STATUS_NOT_FOUND|http:STATUS_CONFLICT status;
+|};
+
+# The response to a candidate's POST: their documents, with 200 rather than POST's usual 201.
+type CandidateDocumentsOk record {|
+    *http:Ok;
+    # The candidate's documents after the change
+    documents:CandidateDocuments body;
+|};
+
+# The response to HR's verify or undo: the new joiner's documents, with 200 rather than POST's usual 201.
+type NewJoinerDocumentsOk record {|
+    *http:Ok;
+    # The new joiner's documents after the change
+    documents:NewJoinerDocuments body;
 |};

@@ -2119,3 +2119,356 @@ public isolated function cancelScheduledChange(int id, string cancelledBy) retur
         updateScheduledChangeStatusQuery(id, SCHEDULED_CHANGE_CANCELLED, (), cancelledBy));
     return result.affectedRowCount > 0;
 }
+
+# Get the onboarding email for a country and employment type.
+#
+# + countryCode - Offer country, as the ATS records it (for example "LK")
+# + employmentType - Employment type from the job requisition
+# + return - The template, () when there is none for the pair, or an error
+public isolated function getOnboardingEmailTemplate(string countryCode, string employmentType)
+        returns OnboardingEmailTemplate|error? {
+    OnboardingEmailTemplate|error template = databaseClient->queryRow(
+            getOnboardingEmailTemplateQuery(countryCode, employmentType));
+    return template is sql:NoRowsError ? () : template;
+}
+
+# Get the recruiter of each onboarding email template that names one.
+#
+# + return - Recruiter emails keyed `<countryCode>|<employmentType>`, leaving out templates whose
+# recruiter is blank, or an error
+public isolated function getOnboardingEmailRecruiters() returns map<string>|error {
+    stream<OnboardingEmailRecruiterRow, sql:Error?> rows = databaseClient->query(getOnboardingEmailRecruitersQuery());
+    map<string> recruiters = {};
+    check from OnboardingEmailRecruiterRow row in rows
+        do {
+            string recruiter = row.recruiter.trim();
+            if recruiter != "" {
+                recruiters[string `${row.countryCode}|${row.employmentType}`] = recruiter;
+            }
+        };
+    return recruiters;
+}
+
+# List the onboarding email templates, without their bodies.
+#
+# + return - The templates ordered by country then employment type, or an error
+public isolated function getOnboardingEmailTemplates() returns OnboardingEmailTemplateSummary[]|error {
+    stream<OnboardingEmailTemplateSummary, sql:Error?> rows =
+        databaseClient->query(getOnboardingEmailTemplatesQuery());
+    return from OnboardingEmailTemplateSummary row in rows
+        select row;
+}
+
+# Get one onboarding email template by ID.
+#
+# + id - Template ID
+# + return - The template, () when there is none, or an error
+public isolated function getOnboardingEmailTemplateById(int id) returns OnboardingEmailTemplateRow|error? {
+    OnboardingEmailTemplateRow|error row = databaseClient->queryRow(getOnboardingEmailTemplateByIdQuery(id));
+    return row is sql:NoRowsError ? () : row;
+}
+
+# Add an onboarding email template.
+#
+# + countryCode - Offer country code
+# + employmentType - Employment type
+# + fields - Subject, body, cc and recruiter
+# + createdBy - Email of the admin adding it
+# + return - ID of the new template, DuplicateOnboardingEmailTemplateError when the pair exists, or an error
+public isolated function addOnboardingEmailTemplate(string countryCode, string employmentType,
+        OnboardingEmailTemplateFields fields, string createdBy) returns int|error {
+    sql:ExecutionResult|error result = databaseClient->execute(
+        addOnboardingEmailTemplateQuery(countryCode, employmentType, fields, createdBy));
+    if result is sql:DatabaseError && result.detail().errorCode == MYSQL_DUPLICATE_ENTRY_ERROR_CODE {
+        return error DuplicateOnboardingEmailTemplateError(
+            "An onboarding email for this country and employment type already exists.");
+    }
+    if result is error {
+        return result;
+    }
+    return check result.lastInsertId.ensureType(int);
+}
+
+# Change an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + fields - Subject, body, cc and recruiter
+# + updatedBy - Email of the admin saving it
+# + return - True when the row changed, false when it is gone or was changed by someone else, or an error
+public isolated function updateOnboardingEmailTemplate(int id, string version, OnboardingEmailTemplateFields fields,
+        string updatedBy) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(
+        updateOnboardingEmailTemplateQuery(id, version, fields, updatedBy));
+    return result.affectedRowCount > 0;
+}
+
+# Delete an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + return - True when the row was deleted, false when it is gone or was changed, or an error
+public isolated function deleteOnboardingEmailTemplate(int id, string version) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteOnboardingEmailTemplateQuery(id, version));
+    return result.affectedRowCount > 0;
+}
+
+# Save a template's Google Drive folder link, if it has none yet. Its version stays as it was.
+#
+# + id - Template ID
+# + link - The folder's link
+# + return - True when it was saved; false when the template already has a folder or is gone; or an error
+public isolated function setOnboardingEmailTemplateFolder(int id, string link) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(setOnboardingEmailTemplateFolderQuery(id, link));
+    return result.affectedRowCount == 1;
+}
+
+# List the countries of the active hiring locations, each with its location's name.
+#
+# + return - Each country once, sorted by name, or an error
+public isolated function getHiringCountries() returns HiringCountry[]|error {
+    stream<HiringCountry, sql:Error?> rows = databaseClient->query(getHiringCountriesQuery());
+    return from HiringCountry row in rows
+        select row;
+}
+
+# Read the onboarding email kept for one new joiner.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved, () when the joiner has no row, or an error
+public isolated function getRecruitOnboardingEmail(int candidateVacancyId) returns RecruitOnboardingEmail|error? {
+    RecruitOnboardingEmailRow|error row = databaseClient->queryRow(getRecruitOnboardingEmailQuery(candidateVacancyId));
+    if row is sql:NoRowsError {
+        return;
+    }
+    return toRecruitOnboardingEmail(check row);
+}
+
+# Read where each of these new joiners' onboarding emails stands.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners
+# + return - `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT` by application ID, leaving out
+# joiners with nothing saved, or an error
+public isolated function getOnboardingEmailStatuses(int[] candidateVacancyIds) returns map<string>|error {
+    if candidateVacancyIds.length() == 0 {
+        return {};
+    }
+    stream<OnboardingEmailStatusRow, sql:Error?> rows =
+        databaseClient->query(getOnboardingEmailStatusesQuery(candidateVacancyIds));
+    return check map from OnboardingEmailStatusRow row in rows
+        select [row.candidateVacancyId.toString(), row.status];
+}
+
+# Save HR's draft of a new joiner's onboarding email. An email already sent is kept as it is.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + draft - The draft's subject, body and cc
+# + updatedBy - Who saved it
+# + return - An error when it can't be saved
+public isolated function saveOnboardingEmailDraft(int candidateVacancyId, json draft, string updatedBy)
+        returns error? {
+    _ = check databaseClient->execute(saveOnboardingEmailDraftQuery(candidateVacancyId, draft, updatedBy));
+}
+
+# Throw away a new joiner's draft. An email already sent is kept as it is.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who reset it
+# + return - An error when it can't be reset
+public isolated function resetOnboardingEmailDraft(int candidateVacancyId, string updatedBy) returns error? {
+    _ = check databaseClient->execute(resetOnboardingEmailDraftQuery(candidateVacancyId, updatedBy));
+}
+
+# Give a new joiner a row when they have none, so sending their onboarding email has a row to lock.
+# The check comes first so an existing row, which a send may hold, is never written to.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + createdBy - Who it is added for
+# + return - An error when it can't be added
+public isolated function addRecruitIfMissing(int candidateVacancyId, string createdBy) returns error? {
+    RecruitOnboardingEmail? existing = check getRecruitOnboardingEmail(candidateVacancyId);
+    if existing is () {
+        _ = check databaseClient->execute(addRecruitQuery(candidateVacancyId, createdBy));
+    }
+}
+
+# Lock a new joiner's row for sending their onboarding email, until the transaction ends.
+#
+# + candidateVacancyId - ATS application ID of the new joiner, who must have a row
+# + return - What is saved, `OnboardingEmailBusyError` when another send holds the row, or an error
+public transactional isolated function lockRecruitOnboardingEmail(int candidateVacancyId)
+        returns RecruitOnboardingEmail|error {
+    RecruitOnboardingEmailRow|error row = databaseClient->queryRow(lockRecruitOnboardingEmailQuery(candidateVacancyId));
+    if row is error && isRowBusy(row) {
+        return error OnboardingEmailBusyError("This onboarding email is already being sent", row);
+    }
+    return toRecruitOnboardingEmail(check row);
+}
+
+# Record a new joiner's onboarding email as sent, inside the transaction that locked their row.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + sentEmail - The email as sent
+# + sentBy - Who sent it
+# + return - An error when it can't be recorded, including when it already was
+public transactional isolated function markOnboardingEmailSent(int candidateVacancyId, json sentEmail, string sentBy)
+        returns error? {
+    sql:ExecutionResult result = check databaseClient->execute(
+            markOnboardingEmailSentQuery(candidateVacancyId, sentEmail, sentBy));
+    if result.affectedRowCount != 1 {
+        return error(string `The onboarding email for application ${candidateVacancyId} is already recorded as sent`);
+    }
+}
+
+# Whether a database error means another transaction holds the row: NOWAIT found it locked, or a
+# lock wait timed out.
+#
+# + err - The error
+# + return - true when the row is busy
+isolated function isRowBusy(error err) returns boolean =>
+    err is sql:DatabaseError && (err.detail().errorCode == MYSQL_LOCK_NOWAIT_ERROR_CODE
+        || err.detail().errorCode == MYSQL_LOCK_WAIT_TIMEOUT_ERROR_CODE);
+
+# A `recruit` row's onboarding email with its JSON text parsed.
+#
+# + row - The row as the database returns it
+# + return - The saved email, or an error when its JSON can't be parsed
+isolated function toRecruitOnboardingEmail(RecruitOnboardingEmailRow row) returns RecruitOnboardingEmail|error {
+    string? text = row.onboardingEmail;
+    return {
+        onboardingEmail: text is string ? check text.fromJsonString() : (),
+        status: row.status,
+        sentBy: row.sentBy,
+        sentOn: row.sentOn
+    };
+}
+
+# Read a new joiner's personal details and documents status.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved, () when the joiner has no row, or an error
+public isolated function getRecruitDocuments(int candidateVacancyId) returns RecruitDocuments|error? {
+    RecruitDocumentsRow|error row = databaseClient->queryRow(getRecruitDocumentsQuery(candidateVacancyId));
+    if row is sql:NoRowsError {
+        return;
+    }
+    return toRecruitDocuments(check row);
+}
+
+# Lock a new joiner's row for changing their documents, until the transaction ends.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - What is saved, `sql:NoRowsError` (returned as is) when the joiner has no row,
+# `DocumentsBusyError` when another request holds the row, or an error
+public transactional isolated function lockRecruitDocuments(int candidateVacancyId)
+        returns RecruitDocuments|error {
+    RecruitDocumentsRow|error row = databaseClient->queryRow(lockRecruitDocumentsQuery(candidateVacancyId));
+    if row is error && isRowBusy(row) {
+        return error DocumentsBusyError("These documents are already being changed", row);
+    }
+    return toRecruitDocuments(check row);
+}
+
+# Save a new joiner's personal details, putting their documents back in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + details - The personal details form
+# + updatedBy - Who saved it
+# + return - An error when it can't be saved
+public transactional isolated function savePersonalDetails(int candidateVacancyId, json details, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, savePersonalDetailsQuery(candidateVacancyId, details, updatedBy));
+}
+
+# Save a new joiner's Google Drive folder link. Called while their row is locked, before any upload.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + link - The folder's link
+# + return - An error when it can't be saved, including when they already have a folder
+public transactional isolated function setRecruitDocumentsFolder(int candidateVacancyId, string link) returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, setRecruitDocumentsFolderQuery(candidateVacancyId, link));
+}
+
+# Put a new joiner's documents in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - An error when it can't be changed
+public transactional isolated function markDocumentsInProgress(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsInProgressQuery(candidateVacancyId, updatedBy));
+}
+
+# Mark a new joiner's documents ready for verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - An error when it can't be changed
+public transactional isolated function markDocumentsReady(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsReadyQuery(candidateVacancyId, updatedBy));
+}
+
+# Record a new joiner's documents as verified.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + verifiedBy - Who verified them
+# + return - An error when it can't be recorded
+public transactional isolated function markDocumentsVerified(int candidateVacancyId, string verifiedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, markDocumentsVerifiedQuery(candidateVacancyId, verifiedBy));
+}
+
+# Undo a verification, putting the documents back in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who undid it
+# + return - An error when it can't be undone
+public transactional isolated function undoDocumentsVerification(int candidateVacancyId, string updatedBy)
+        returns error? {
+    check changeOneDocumentsRow(candidateVacancyId, undoDocumentsVerificationQuery(candidateVacancyId, updatedBy));
+}
+
+# Read where each of these new joiners' documents stand.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners
+# + return - `IN_PROGRESS`, `READY` or `VERIFIED` by application ID, leaving out joiners with no
+# status, or an error
+public isolated function getDocumentsStatuses(int[] candidateVacancyIds) returns map<string>|error {
+    if candidateVacancyIds.length() == 0 {
+        return {};
+    }
+    stream<DocumentsStatusRow, sql:Error?> rows =
+        databaseClient->query(getDocumentsStatusesQuery(candidateVacancyIds));
+    return check map from DocumentsStatusRow row in rows
+        select [row.candidateVacancyId.toString(), row.status];
+}
+
+# Run an update that must change exactly one new joiner's row.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + query - The update
+# + return - An error when it fails or does not change exactly one row
+transactional isolated function changeOneDocumentsRow(int candidateVacancyId, sql:ParameterizedQuery query)
+        returns error? {
+    sql:ExecutionResult result = check databaseClient->execute(query);
+    if result.affectedRowCount != 1 {
+        return error(string `The documents of application ${candidateVacancyId} were not changed: no such row`);
+    }
+}
+
+# A `recruit` row's documents with the details' JSON text parsed.
+#
+# + row - The row as the database returns it
+# + return - The saved documents, or an error when the details' JSON can't be parsed
+isolated function toRecruitDocuments(RecruitDocumentsRow row) returns RecruitDocuments|error {
+    string? text = row.personalDetails;
+    return {
+        onboardingEmailStatus: row.onboardingEmailStatus,
+        personalDetails: text is string ? check text.fromJsonString() : (),
+        status: row.status,
+        verifiedBy: row.verifiedBy,
+        verifiedOn: row.verifiedOn,
+        documentsFolder: row.documentsFolder
+    };
+}

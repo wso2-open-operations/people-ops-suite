@@ -19,6 +19,9 @@ import ballerina/log;
 
 public configurable AppRoles authorizedRoles = ?;
 
+# Client ID of the Careers app's client-credentials token; blank lets no client in.
+configurable string careersAppClientId = "";
+
 # To handle authorization for each resource function invocation.
 public isolated service class JwtInterceptor {
 
@@ -47,9 +50,36 @@ public isolated service class JwtInterceptor {
 
         CustomJwtPayload|error userInfo = result[1].cloneWithType(CustomJwtPayload);
         if userInfo is error {
-            string errorMsg = "Malformed Invoker info object!";
-            log:printError(errorMsg, userInfo);
-            return <http:InternalServerError>{body: {message: errorMsg}};
+            // A client-credentials token names an application and carries no user.
+            ClientCredentialJwtPayload|error clientInfo = result[1].cloneWithType(ClientCredentialJwtPayload);
+            if clientInfo is error {
+                string errorMsg = "Malformed Invoker info object!";
+                log:printError(errorMsg, userInfo);
+                return <http:InternalServerError>{body: {message: errorMsg}};
+            }
+
+            // A user token that missed the user conversion is not a client, whatever client_id it carries.
+            if namesAUser(clientInfo) {
+                log:printWarn(string `A token that names a user reached the client path: ${userInfo.message()}`);
+                return <http:Forbidden>{body: {message: "Unauthorized client!"}};
+            }
+
+            // The Careers app reaches the careers/ paths and nothing else.
+            if isCareersClient(clientInfo.client_id, careersAppClientId) && isCareersPath(path) {
+                ctx.set(HEADER_USER_INFO, {email: string `client:${clientInfo.client_id}`, groups: [CAREERS_APP_GROUP]});
+                return ctx.next();
+            }
+
+            log:printWarn(string `Client ${clientInfo.client_id} is not allowed to access: `
+                    + string `${req.method} ${path.toBalString()}: ${userInfo.message()}`);
+            return <http:Forbidden>{body: {message: "Unauthorized client!"}};
+        }
+
+        // Employee sign-ins never reach the careers/ paths, which are for the Careers app's client only.
+        if isCareersPath(path) {
+            log:printWarn(string `${userInfo.email} attempted to access a careers resource: `
+                    + string `${req.method} ${path.toBalString()}`);
+            return <http:Forbidden>{body: {message: "Insufficient privileges!"}};
         }
 
         // Internal roles are allowed on any resource (further scoped by per-resource checks in service.bal).

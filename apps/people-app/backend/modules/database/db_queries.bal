@@ -3454,3 +3454,365 @@ isolated function getPreviousHouseIdByNicQuery(string nicOrPassport) returns sql
      WHERE p.nic_or_passport = ${nicOrPassport}
      ORDER BY e.start_date DESC, e.id DESC
      LIMIT 1`;
+
+# Fetch the onboarding email for a country and employment type.
+#
+# The pair is unique in the table, so this matches one template or none.
+#
+# + countryCode - Offer country, as the ATS records it (for example "LK")
+# + employmentType - Employment type from the job requisition
+# + return - Parameterized query returning the template
+isolated function getOnboardingEmailTemplateQuery(string countryCode, string employmentType)
+        returns sql:ParameterizedQuery =>
+    `SELECT
+        id,
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        subject,
+        template,
+        document_link AS documentLink,
+        cc,
+        recruiter
+     FROM onboarding_email_templates
+     WHERE country_code = ${countryCode}
+        AND employment_type = ${employmentType}`;
+
+# Fetch the recruiter of every onboarding email template that names one.
+#
+# + return - Parameterized query returning the country code, employment type and recruiter
+isolated function getOnboardingEmailRecruitersQuery() returns sql:ParameterizedQuery =>
+    `SELECT
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        recruiter
+     FROM onboarding_email_templates
+     WHERE recruiter IS NOT NULL`;
+
+# List the onboarding email templates without their bodies. `updatedOn` is read as UTC, whatever
+# time zone the database runs in: a TIMESTAMP's Unix time is the value MySQL stores.
+#
+# + return - Parameterized query returning one summary per template
+isolated function getOnboardingEmailTemplatesQuery() returns sql:ParameterizedQuery =>
+    `SELECT
+        id,
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        subject,
+        document_link AS documentLink,
+        cc,
+        recruiter,
+        updated_by AS updatedBy,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(updated_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS updatedOn
+     FROM onboarding_email_templates
+     ORDER BY country_code, employment_type`;
+
+# Fetch one onboarding email template, with its body and change marker. `updatedOn` is read as
+# UTC. The change marker stays in the database's own time: it goes back to be compared with the row.
+#
+# + id - Template ID
+# + return - Parameterized query returning the template
+isolated function getOnboardingEmailTemplateByIdQuery(int id) returns sql:ParameterizedQuery =>
+    `SELECT
+        id,
+        country_code AS countryCode,
+        employment_type AS employmentType,
+        subject,
+        template,
+        document_link AS documentLink,
+        cc,
+        recruiter,
+        updated_by AS updatedBy,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(updated_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS updatedOn,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') AS version
+     FROM onboarding_email_templates
+     WHERE id = ${id}`;
+
+# Add an onboarding email template.
+#
+# + countryCode - Offer country code
+# + employmentType - Employment type
+# + fields - Subject, body, cc and recruiter
+# + createdBy - Email of the admin adding it
+# + return - Insert query. The folder link stays NULL until the template gets its first file.
+isolated function addOnboardingEmailTemplateQuery(string countryCode, string employmentType,
+        OnboardingEmailTemplateFields fields, string createdBy) returns sql:ParameterizedQuery =>
+    `INSERT INTO onboarding_email_templates
+        (country_code, employment_type, subject, template, cc, recruiter, created_by, updated_by)
+     VALUES (${countryCode}, ${employmentType}, ${fields.subject}, ${fields.template},
+        ${fields.cc}, ${fields.recruiter}, ${createdBy}, ${createdBy})`;
+
+# Save a template's Google Drive folder link, if it has none yet.
+#
+# `updated_on` is assigned to itself because MySQL does not move a column the UPDATE sets: the
+# template's version stays, so an admin who has it open can still save it.
+#
+# + id - Template ID
+# + link - The folder's link
+# + return - Update query
+isolated function setOnboardingEmailTemplateFolderQuery(int id, string link) returns sql:ParameterizedQuery =>
+    `UPDATE onboarding_email_templates
+     SET document_link = ${link}, updated_on = updated_on
+     WHERE id = ${id} AND document_link IS NULL`;
+
+# Change an onboarding email template, if nobody has changed it since `version`.
+#
+# `updated_on` is set explicitly so a save with no changes still moves the version and counts
+# as a changed row.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + fields - Subject, body, cc and recruiter
+# + updatedBy - Email of the admin saving it
+# + return - Update query
+isolated function updateOnboardingEmailTemplateQuery(int id, string version, OnboardingEmailTemplateFields fields,
+        string updatedBy) returns sql:ParameterizedQuery =>
+    `UPDATE onboarding_email_templates
+     SET subject = ${fields.subject},
+        template = ${fields.template},
+        cc = ${fields.cc},
+        recruiter = ${fields.recruiter},
+        updated_by = ${updatedBy},
+        updated_on = CURRENT_TIMESTAMP(6)
+     WHERE id = ${id} AND updated_on = ${version}`;
+
+# Delete an onboarding email template, if nobody has changed it since `version`.
+#
+# + id - Template ID
+# + version - Change marker the admin opened the template with
+# + return - Delete query
+isolated function deleteOnboardingEmailTemplateQuery(int id, string version) returns sql:ParameterizedQuery =>
+    `DELETE FROM onboarding_email_templates
+     WHERE id = ${id} AND updated_on = ${version}`;
+
+# List the countries of the active hiring locations, each with its location's name.
+#
+# + return - Parameterized query returning each code once, sorted by name
+isolated function getHiringCountriesQuery() returns sql:ParameterizedQuery =>
+    `SELECT country_code AS code, MIN(TRIM(allowed_location)) AS name
+     FROM companies_allowed_locations
+     WHERE is_active = 1 AND country_code IS NOT NULL AND country_code <> ''
+     GROUP BY country_code
+     ORDER BY name, code`;
+
+# The onboarding email kept for one new joiner.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# The email is read as JSON text: the MySQL connector fails on a NULL JSON column read into json. `sentOn` is
+# read as UTC, whatever time zone the database runs in.
+#
+# + return - Parameterized query returning what is saved, its status and when it was sent
+isolated function getRecruitOnboardingEmailQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    `SELECT
+        CAST(onboarding_email AS CHAR) AS onboardingEmail,
+        onboarding_email_status AS status,
+        onboarding_email_sent_by AS sentBy,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(onboarding_email_sent_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS sentOn
+     FROM recruit
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# The saved onboarding email status of each of these new joiners that has one. The New Joiners
+# list comes from the ATS database, so it can't be joined with recruit: this reads a page at once.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners; at least one, as MySQL refuses
+# an empty IN ()
+# + return - Parameterized query returning each ID with its status
+isolated function getOnboardingEmailStatusesQuery(int[] candidateVacancyIds) returns sql:ParameterizedQuery =>
+    sql:queryConcat(`SELECT candidate_vacancy_id AS candidateVacancyId, onboarding_email_status AS status
+     FROM recruit
+     WHERE onboarding_email_status IS NOT NULL AND candidate_vacancy_id IN (`,
+            sql:arrayFlattenQuery(candidateVacancyIds), `)`);
+
+# The onboarding email kept for one new joiner, locking their row for a send. NOWAIT makes a
+# second send fail at once while the first holds the row, instead of waiting and sending again.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - Parameterized query returning what is saved, with the row locked
+isolated function lockRecruitOnboardingEmailQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    sql:queryConcat(getRecruitOnboardingEmailQuery(candidateVacancyId), ` FOR UPDATE NOWAIT`);
+
+# Add a new joiner's row. An existing row is left exactly as it is.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + createdBy - Who it is added for
+# + return - Parameterized query adding the row
+isolated function addRecruitQuery(int candidateVacancyId, string createdBy) returns sql:ParameterizedQuery =>
+    `INSERT INTO recruit (candidate_vacancy_id, created_by, updated_by)
+     VALUES (${candidateVacancyId}, ${createdBy}, ${createdBy})
+     ON DUPLICATE KEY UPDATE id = id`;
+
+# Save HR's draft of a new joiner's onboarding email. A row whose email was already sent keeps it:
+# each assignment reads the status before this save, so the status is set last.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + draft - The draft's subject, body and cc
+# + updatedBy - Who saved it
+# + return - Parameterized query saving the draft
+isolated function saveOnboardingEmailDraftQuery(int candidateVacancyId, json draft, string updatedBy)
+        returns sql:ParameterizedQuery {
+    string draftJson = draft.toJsonString();
+    return `INSERT INTO recruit
+                (candidate_vacancy_id, onboarding_email, onboarding_email_status, created_by, updated_by)
+            VALUES (${candidateVacancyId}, CAST(${draftJson} AS JSON), 'DRAFT', ${updatedBy}, ${updatedBy})
+            ON DUPLICATE KEY UPDATE
+                onboarding_email = IF(onboarding_email_status <=> 'SENT', onboarding_email, CAST(${draftJson} AS JSON)),
+                updated_by = IF(onboarding_email_status <=> 'SENT', updated_by, ${updatedBy}),
+                onboarding_email_status = IF(onboarding_email_status <=> 'SENT', 'SENT', 'DRAFT')`;
+}
+
+# Throw away a new joiner's draft, so their onboarding email is built from the template again.
+# A sent email is never cleared.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who reset it
+# + return - Parameterized query clearing the draft
+isolated function resetOnboardingEmailDraftQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET onboarding_email = NULL, onboarding_email_status = NULL, updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId} AND onboarding_email_status = 'DRAFT'`;
+
+# Record a new joiner's onboarding email as sent, with the email as it went out. Changes nothing
+# when it is already recorded as sent.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + sentEmail - The email as sent
+# + sentBy - Who sent it
+# + return - Parameterized query recording the send
+isolated function markOnboardingEmailSentQuery(int candidateVacancyId, json sentEmail, string sentBy)
+        returns sql:ParameterizedQuery {
+    string sentJson = sentEmail.toJsonString();
+    return `UPDATE recruit
+            SET onboarding_email = CAST(${sentJson} AS JSON),
+                onboarding_email_status = 'SENT',
+                onboarding_email_sent_by = ${sentBy},
+                onboarding_email_sent_on = CURRENT_TIMESTAMP(6),
+                updated_by = ${sentBy}
+            WHERE candidate_vacancy_id = ${candidateVacancyId} AND NOT (onboarding_email_status <=> 'SENT')`;
+}
+
+# The personal details and documents status kept for one new joiner, with the email status that
+# says whether documents are open. The details are read as JSON text: the MySQL connector fails on
+# a NULL JSON column read into json. `verifiedOn` is read as UTC, whatever time zone the database
+# runs in.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - Parameterized query returning what is saved
+isolated function getRecruitDocumentsQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    `SELECT
+        onboarding_email_status AS onboardingEmailStatus,
+        CAST(personal_details AS CHAR) AS personalDetails,
+        documents_status AS status,
+        documents_verified_by AS verifiedBy,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(documents_verified_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS verifiedOn,
+        documents_folder AS documentsFolder
+     FROM recruit
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Save a new joiner's Google Drive folder link, if they have none yet.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + link - The folder's link
+# + return - Update query
+isolated function setRecruitDocumentsFolderQuery(int candidateVacancyId, string link) returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_folder = ${link}
+     WHERE candidate_vacancy_id = ${candidateVacancyId} AND documents_folder IS NULL`;
+
+# The documents of one new joiner, locking their row until the transaction ends. NOWAIT makes a
+# second request fail at once while the first holds the row.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + return - Parameterized query returning what is saved, with the row locked
+isolated function lockRecruitDocumentsQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
+    sql:queryConcat(getRecruitDocumentsQuery(candidateVacancyId), ` FOR UPDATE NOWAIT`);
+
+# The documents status of each of these new joiners that has one. The New Joiners list comes from
+# the ATS database, so it can't be joined with recruit: this reads a page at once.
+#
+# + candidateVacancyIds - ATS application IDs of the new joiners; at least one, as MySQL refuses
+# an empty IN ()
+# + return - Parameterized query returning each ID with its status
+isolated function getDocumentsStatusesQuery(int[] candidateVacancyIds) returns sql:ParameterizedQuery =>
+    sql:queryConcat(`SELECT candidate_vacancy_id AS candidateVacancyId, documents_status AS status
+     FROM recruit
+     WHERE documents_status IS NOT NULL AND candidate_vacancy_id IN (`,
+            sql:arrayFlattenQuery(candidateVacancyIds), `)`);
+
+# Save a new joiner's personal details. The documents go back to in progress, and any verification
+# is cleared, as the details changed after it.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + details - The personal details form
+# + updatedBy - Who saved it
+# + return - Parameterized query saving the details
+isolated function savePersonalDetailsQuery(int candidateVacancyId, json details, string updatedBy)
+        returns sql:ParameterizedQuery {
+    string detailsJson = details.toJsonString();
+    return `UPDATE recruit
+            SET personal_details = CAST(${detailsJson} AS JSON),
+                documents_status = 'IN_PROGRESS',
+                documents_verified_by = NULL,
+                documents_verified_on = NULL,
+                updated_by = ${updatedBy}
+            WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+}
+
+# Put a new joiner's documents in progress, clearing any verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - Parameterized query changing the status
+isolated function markDocumentsInProgressQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'IN_PROGRESS',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Mark a new joiner's documents ready for verification, clearing any verification.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who changed it
+# + return - Parameterized query changing the status
+isolated function markDocumentsReadyQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'READY',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Record a new joiner's documents as verified, with who and when.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + verifiedBy - Who verified them
+# + return - Parameterized query recording the verification
+isolated function markDocumentsVerifiedQuery(int candidateVacancyId, string verifiedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'VERIFIED',
+         documents_verified_by = ${verifiedBy},
+         documents_verified_on = CURRENT_TIMESTAMP(6),
+         updated_by = ${verifiedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;
+
+# Undo a verification: the documents go back to in progress.
+#
+# + candidateVacancyId - ATS application ID of the new joiner
+# + updatedBy - Who undid it
+# + return - Parameterized query undoing the verification
+isolated function undoDocumentsVerificationQuery(int candidateVacancyId, string updatedBy)
+        returns sql:ParameterizedQuery =>
+    `UPDATE recruit
+     SET documents_status = 'IN_PROGRESS',
+         documents_verified_by = NULL,
+         documents_verified_on = NULL,
+         updated_by = ${updatedBy}
+     WHERE candidate_vacancy_id = ${candidateVacancyId}`;

@@ -48,6 +48,5 @@ export const AppConfig = {
   serviceUrls: {
     candidates: ServiceBaseUrl + "/candidates",
     applications: ServiceBaseUrl + "/applications",
-    documents: ServiceBaseUrl + "/documents",
   },
 };

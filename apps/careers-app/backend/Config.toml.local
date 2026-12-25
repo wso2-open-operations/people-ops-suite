@@ -6,17 +6,13 @@ tokenUrl = ""
 clientId = ""
 clientSecret = ""
 
+[careers_app.people.peopleAppConfig]
+baseUrl = ""
+tokenUrl = ""
+clientId = ""
+clientSecret = ""
+
 # Optional: limit on the requests of one signed-in user.
 # [careers_app.jwt]
 # signedInMaxPerUser = 60
 # signedInWindowSeconds = 60
-
-# Optional: the onboarding documents step, closed until documentsEnabled is true. Its storage settings are needed only
-# then; the SAS token needs create, write and read permission.
-# [careers_app.documents]
-# documentsEnabled = false
-#
-# [careers_app.documents.storageConfig]
-# baseUrl = ""
-# container = ""
-# sasToken = ""

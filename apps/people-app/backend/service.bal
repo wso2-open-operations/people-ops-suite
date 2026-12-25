@@ -14,15 +14,19 @@
 // specific language governing permissions and limitations
 // under the License. 
 
+import people.ats;
 import people.authorization;
 import people.database;
+import people.documents;
+import people.drive;
+import people.email;
+import people.onboarding;
 import people.promotion;
 import people.qr;
 import people.wso2_coin;
 
 // Temporarily disabled together with the Asgardeo/SCIM provisioning blocks in the onboarding
 // handlers below (see the NOTE there). Re-enable these imports when provisioning is restored.
-// import people.email;
 // import people.scim;
 
 import ballerina/http;
@@ -81,7 +85,8 @@ isolated function canReadAnyEmployee(authorization:CustomJwtPayload userInfo) re
     || authorization:checkPermissions([authorization:authorizedRoles.EMPLOYEE_VIEW_ROLE], userInfo.groups)
     || authorization:checkPermissions([authorization:authorizedRoles.RESIGNATION_ROLE], userInfo.groups);
 
-service http:InterceptableService / on new http:Listener(9090) {
+// A candidate's upload is the largest request: the listener refuses anything larger, rather than read it.
+service http:InterceptableService / on new http:Listener(9090, requestLimits = {maxEntityBodySize: MAX_REQUEST_BYTES}) {
 
     # Service initialization.
     function init() {
@@ -154,6 +159,9 @@ service http:InterceptableService / on new http:Listener(9090) {
         }
         if authorization:checkPermissions([authorization:authorizedRoles.QR_EXPORT_ROLE], userInfo.groups) {
             privileges.push(authorization:QR_EXPORT_PRIVILEGE);
+        }
+        if authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], userInfo.groups) {
+            privileges.push(authorization:RECRUITMENT_PRIVILEGE);
         }
         boolean|error isLeadUser = database:isLead(userInfo.email);
         if isLeadUser is error {
@@ -1155,6 +1163,1157 @@ service http:InterceptableService / on new http:Listener(9090) {
             return <http:InternalServerError>{body: {message: customError}};
         }
         return houses;
+    }
+
+    # The candidates whose latest ATS offer is accepted, for People Ops onboarding. Admins see them
+    # all; a recruiter sees the ones whose template names them.
+    #
+    # + ctx - Request context
+    # + mine - Keep only the new joiners whose template names the caller as recruiter; always so for
+    # a caller who isn't an admin
+    # + startFrom - Earliest start date to include, yyyy-MM-dd; leave out for no lower limit
+    # + startTo - Latest start date to include, yyyy-MM-dd; leave out for no upper limit
+    # + return - The new joiners, soonest start first, each with where their onboarding email and
+    # documents stand, or 400 when a date can't be used
+    resource function get new\-joiners(http:RequestContext ctx, string? startFrom = (), string? startTo = (),
+            boolean mine = false) returns NewJoinerListItem[]|http:BadRequest|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        boolean isAdmin = authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups);
+        if !isAdmin && !authorization:checkPermissions([authorization:authorizedRoles.RECRUITMENT_ROLE], userInfo.groups) {
+            log:printWarn("User is not authorized to view new joiners", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: "You are not authorized to view new joiners"}};
+        }
+        string? rangeError = ats:startRangeError(startFrom, startTo);
+        if rangeError is string {
+            return <http:BadRequest>{body: {message: rangeError}};
+        }
+        ats:NewJoiner[]|error allNewJoiners = ats:getNewJoiners(startFrom, startTo);
+        if allNewJoiners is error {
+            string customError = "Error getting new joiners";
+            log:printError(customError, allNewJoiners);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        ats:NewJoiner[] newJoiners = allNewJoiners;
+        if mine || !isAdmin {
+            map<string>|error recruiters = database:getOnboardingEmailRecruiters();
+            if recruiters is error {
+                string customError = "Error getting new joiners";
+                log:printError(customError, recruiters);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            newJoiners = onboarding:handledBy(allNewJoiners, recruiters, userInfo.email);
+        }
+        // The whole list fails rather than show a sent email as not sent.
+        map<string>|error statuses = database:getOnboardingEmailStatuses(
+                from ats:NewJoiner joiner in newJoiners select joiner.candidateVacancyId);
+        if statuses is error {
+            string customError = "Error getting new joiners";
+            log:printError(customError, statuses);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        map<string>|error documentsStatuses = database:getDocumentsStatuses(
+                from ats:NewJoiner joiner in newJoiners select joiner.candidateVacancyId);
+        if documentsStatuses is error {
+            string customError = "Error getting new joiners";
+            log:printError(customError, documentsStatuses);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        // Country names are only for display: without them the list still shows each country's code.
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printWarn("Error getting hiring country names for new joiners", 'error = countries);
+        }
+        return withOnboardingEmailStatus(newJoiners, statuses, documentsStatuses,
+                countries is error ? {} : onboarding:countryNames(countries));
+    }
+
+    # A new joiner's onboarding email: what was sent once it is sent, otherwise HR's draft, otherwise
+    # the email built from their country and employment type's template. Nothing is saved or sent.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The onboarding email, or 404 when the application isn't a new joiner or no
+    # template matches, with the reason
+    resource function get new\-joiners/[int candidateVacancyId]/onboarding\-email(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailView|http:NotFound|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
+        }
+        return onboardingEmailView(candidateVacancyId);
+    }
+
+    # Saves HR's draft of a new joiner's onboarding email: its subject, body and cc. To and the
+    # attachments always come from the ATS and the template's folder.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + draft - The subject, body and cc
+    # + return - The onboarding email with the draft, 400 saying what to fix, 404 when it can't be
+    # built, or 409 when it is already sent
+    resource function put new\-joiners/[int candidateVacancyId]/onboarding\-email(http:RequestContext ctx,
+            onboarding:OnboardingEmailDraft draft)
+        returns onboarding:OnboardingEmailView|http:BadRequest|http:NotFound|http:Conflict|http:Forbidden
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
+        }
+        onboarding:OnboardingEmailDraft|error checked = onboarding:checkDraft(draft);
+        if checked is error {
+            return <http:BadRequest>{body: {message: checked.message()}};
+        }
+        // Only a joiner whose email can be built gets a draft, so no row is kept for any other ID.
+        BuiltOnboardingEmail|http:NotFound|http:InternalServerError built = buildOnboardingEmail(candidateVacancyId);
+        if built !is BuiltOnboardingEmail {
+            return built;
+        }
+        error? saved = database:saveOnboardingEmailDraft(candidateVacancyId, checked.toJson(), userInfo.email);
+        if saved is error {
+            string customError = "Error saving the onboarding email draft";
+            log:printError(customError, saved, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return changedOnboardingEmailView(candidateVacancyId, built.email,
+                "This onboarding email has already been sent, so it can't be changed");
+    }
+
+    # Resets a new joiner's onboarding email to their template, throwing away HR's draft.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The onboarding email from the template, 404 when it can't be built, or 409 when it
+    # is already sent
+    resource function delete new\-joiners/[int candidateVacancyId]/onboarding\-email(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailView|http:NotFound|http:Conflict|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
+        }
+        BuiltOnboardingEmail|http:NotFound|http:InternalServerError built = buildOnboardingEmail(candidateVacancyId);
+        if built !is BuiltOnboardingEmail {
+            return built;
+        }
+        error? reset = database:resetOnboardingEmailDraft(candidateVacancyId, userInfo.email);
+        if reset is error {
+            string customError = "Error resetting the onboarding email";
+            log:printError(customError, reset, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return changedOnboardingEmailView(candidateVacancyId, built.email,
+                "This onboarding email has already been sent, so it can't be reset");
+    }
+
+    # Sends a new joiner's onboarding email, from HR's draft or the template, with the files in the
+    # template's folder attached. It can be sent once; after that it can't be changed. The joiner's row
+    # stays locked from the check that nothing was sent until the send is recorded, so a second Send
+    # meanwhile is refused.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The onboarding email as sent, 400 when the joiner has no personal email, 404 when it
+    # can't be built, or 409 when it is sent or being sent
+    resource function post new\-joiners/[int candidateVacancyId]/onboarding\-email/send(http:RequestContext ctx)
+        returns OnboardingEmailSent|http:BadRequest|http:NotFound|http:Conflict|http:Forbidden
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        ()|http:Forbidden|http:NotFound|http:InternalServerError access = newJoinerAccess(userInfo, candidateVacancyId);
+        if access !is () {
+            return access;
+        }
+        string 'from = onboarding:onboardingEmailFrom.trim();
+        if 'from == "" {
+            log:printError("onboardingEmailFrom isn't set, so onboarding emails can't be sent");
+            return <http:InternalServerError>{body: {message: "The People App has no sender address for onboarding emails"}};
+        }
+        BuiltOnboardingEmail|http:NotFound|http:InternalServerError built = buildOnboardingEmail(candidateVacancyId);
+        if built !is BuiltOnboardingEmail {
+            return built;
+        }
+        if built.email.to == "" {
+            return <http:BadRequest>{
+                body: {message: "The ATS has no personal email for this new joiner, so the onboarding email can't be sent"}
+            };
+        }
+        error? added = database:addRecruitIfMissing(candidateVacancyId, userInfo.email);
+        if added is error {
+            string customError = "Error sending the onboarding email";
+            log:printError(customError, added, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitOnboardingEmail saved = check database:lockRecruitOnboardingEmail(candidateVacancyId);
+            if saved.status == database:ONBOARDING_EMAIL_SENT {
+                fail error AlreadySentError("This onboarding email has already been sent");
+            }
+            onboarding:OnboardingEmailView|error outgoing = unsentView(built.email, saved);
+            if outgoing is error {
+                fail error SendStepError("Error reading the onboarding email draft", outgoing);
+            }
+            email:EmailAttachment[]|error attachments = readAttachments(built.files);
+            if attachments is error {
+                fail error SendStepError("Error reading the onboarding email's attachments", attachments);
+            }
+            error? delivered = deliver(outgoing, 'from, attachments);
+            if delivered is error {
+                fail error SendStepError("Couldn't send the onboarding email. Try again.", delivered);
+            }
+            onboarding:OnboardingEmail sent = {
+                candidateVacancyId,
+                to: outgoing.to,
+                cc: outgoing.cc,
+                subject: outgoing.subject,
+                body: outgoing.body,
+                attachments: outgoing.attachments
+            };
+            error? recorded = database:markOnboardingEmailSent(candidateVacancyId, sent.toJson(), userInfo.email);
+            if recorded is error {
+                fail error NotRecordedError("Recording the send failed", recorded);
+            }
+            error? committed = commit;
+            if committed is error {
+                fail error NotRecordedError("Committing the send failed", committed);
+            }
+        } on fail error failure {
+            return refusedSend(candidateVacancyId, failure);
+        }
+        log:printInfo("Onboarding email sent", candidateVacancyId = candidateVacancyId);
+
+        onboarding:OnboardingEmailView|http:NotFound|http:InternalServerError view = onboardingEmailView(candidateVacancyId);
+        if view is onboarding:OnboardingEmailView {
+            return <OnboardingEmailSent>{body: view};
+        }
+        return view;
+    }
+
+    # The onboarding email templates, without their bodies, each with how many files it attaches.
+    #
+    # + ctx - Request context
+    # + return - The templates ordered by country then employment type, or an error
+    resource function get onboarding\-email\-templates(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailTemplateListItem[]|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to list onboarding email templates", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Couldn't read the onboarding email templates";
+        database:OnboardingEmailTemplateSummary[]|error summaries = database:getOnboardingEmailTemplates();
+        if summaries is error {
+            log:printError(customError, summaries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        onboarding:OnboardingEmailTemplateListItem[] items = [];
+        foreach database:OnboardingEmailTemplateSummary summary in summaries {
+            drive:DriveFile[]|error files = folderFiles(summary.documentLink);
+            if files is error {
+                log:printError(customError, files, id = summary.id);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            items.push(onboarding:templateListItem(summary, files.length()));
+        }
+        return items;
+    }
+
+    # What a new onboarding email template can be made for: the hiring locations, the employment types
+    # and the country and type pairs whose new joiners have no template.
+    #
+    # + ctx - Request context
+    # + return - The choices, or an error
+    resource function get onboarding\-email\-templates/choices(http:RequestContext ctx)
+        returns onboarding:OnboardingEmailTemplateChoices|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read onboarding email template choices",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Couldn't read the onboarding email template choices";
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printError(customError, countries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
+        if employmentTypes is error {
+            log:printError(customError, employmentTypes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        database:OnboardingEmailTemplateSummary[]|error summaries = database:getOnboardingEmailTemplates();
+        if summaries is error {
+            log:printError(customError, summaries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string[] templateKeys = from database:OnboardingEmailTemplateSummary summary in summaries
+            select onboarding:templateKey(summary.countryCode, summary.employmentType);
+        ats:NewJoiner[]|error joiners = ats:getNewJoiners(onboarding:missingWindowStart(time:utcNow()));
+        if joiners is error {
+            log:printError(customError, joiners);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        map<string>|error statuses = database:getOnboardingEmailStatuses(
+                from ats:NewJoiner joiner in joiners select joiner.candidateVacancyId);
+        if statuses is error {
+            log:printError(customError, statuses);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        [onboarding:MissingTemplate[], int] [missing, unplaced] =
+            onboarding:missingTemplates(joiners, statuses, templateKeys,
+                from database:HiringCountry country in countries select country.code);
+        return {countries, employmentTypes, missing, unplaced};
+    }
+
+    # One onboarding email template with its body and files.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + return - The template, 404 when there is none, or an error
+    resource function get onboarding\-email\-templates/[int id](http:RequestContext ctx)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read an onboarding email template", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view !is onboarding:OnboardingEmailTemplateView {
+            return view;
+        }
+        // The body is HR's own text, not for a shared cache or the browser's history.
+        return <http:Ok>{body: view, headers: {"Cache-Control": "no-store, private"}};
+    }
+
+    # Creates the onboarding email template for a country and employment type.
+    #
+    # + ctx - Request context
+    # + payload - The country, employment type and the template's content
+    # + return - The new template, 400 saying what to fix, or 409 when the pair already has one
+    resource function post onboarding\-email\-templates(http:RequestContext ctx,
+            onboarding:NewOnboardingEmailTemplate payload)
+        returns http:Created|http:BadRequest|http:Forbidden|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to create an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateContent|error content = onboarding:checkTemplate(
+                {subject: payload.subject, body: payload.body, cc: payload.cc, recruiter: payload.recruiter});
+        if content is error {
+            return <http:BadRequest>{body: {message: content.message()}};
+        }
+        string countryCode = payload.countryCode.trim();
+        string employmentType = payload.employmentType.trim();
+        string customError = "Error creating the onboarding email template";
+        database:HiringCountry[]|error countries = database:getHiringCountries();
+        if countries is error {
+            log:printError(customError, countries);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        string[] hiringCodes = from database:HiringCountry country in countries select country.code;
+        if hiringCodes.indexOf(countryCode) is () {
+            return <http:BadRequest>{body: {message: string `${countryCode} isn't a hiring location in the People App yet.`}};
+        }
+        string[]|error employmentTypes = ats:getRequisitionEmploymentTypes();
+        if employmentTypes is error {
+            log:printError(customError, employmentTypes);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if employmentTypes.indexOf(employmentType) is () {
+            return <http:BadRequest>{body: {message: string `No ATS requisition uses the employment type "${employmentType}".`}};
+        }
+        int|error id = database:addOnboardingEmailTemplate(countryCode, employmentType,
+                onboarding:templateFields(content), userInfo.email);
+        if id is database:DuplicateOnboardingEmailTemplateError {
+            return <http:Conflict>{body: {message: string `There's already an onboarding email for ${countryCode} ${employmentType} offers.`}};
+        }
+        if id is error {
+            log:printError(customError, id, countryCode = countryCode, employmentType = employmentType);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template created", countryCode = countryCode,
+                employmentType = employmentType, invokerEmail = userInfo.email);
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view is onboarding:OnboardingEmailTemplateView {
+            return <http:Created>{body: view};
+        }
+        // The row exists, so say so: a retry would only get a confusing 409.
+        string unreadable = "The template was saved, but couldn't be loaded. Reload the list to open it.";
+        log:printError("Onboarding email template was created but couldn't be read back",
+                id = id, countryCode = countryCode, employmentType = employmentType,
+                reason = view is http:NotFound ? "the row was not found" : "reading the row or its files failed (logged above)");
+        return <http:InternalServerError>{body: {message: unreadable}};
+    }
+
+    # Saves a change to an onboarding email template, unless someone else changed it since the admin
+    # opened it.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + payload - The version the admin opened and the template's new content
+    # + return - The template as saved, 400 saying what to fix, 404 when it is gone, or 409 when it
+    # changed meanwhile
+    resource function patch onboarding\-email\-templates/[int id](http:RequestContext ctx,
+            onboarding:OnboardingEmailTemplateChange payload)
+        returns onboarding:OnboardingEmailTemplateView|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to change an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:OnboardingEmailTemplateContent|error content = onboarding:checkTemplate(
+                {subject: payload.subject, body: payload.body, cc: payload.cc, recruiter: payload.recruiter});
+        if content is error {
+            return <http:BadRequest>{body: {message: content.message()}};
+        }
+        string customError = "Error saving the onboarding email template";
+        boolean|error changed = database:updateOnboardingEmailTemplate(id, payload.version,
+                onboarding:templateFields(content), userInfo.email);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if !changed {
+            // Gone, or changed by someone else: only the row says which.
+            database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+            if row is error {
+                log:printError(customError, row, id = id);
+                return <http:InternalServerError>{body: {message: customError}};
+            }
+            if row is () {
+                return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+            }
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        log:printInfo("Onboarding email template changed", id = id, invokerEmail = userInfo.email);
+        onboarding:OnboardingEmailTemplateView|http:NotFound|http:InternalServerError view = templateViewOrError(id);
+        if view is onboarding:OnboardingEmailTemplateView {
+            return view;
+        }
+        // The change is saved, so say so: a retry would only meet a stale version.
+        log:printError("Onboarding email template was changed but couldn't be read back", id = id,
+                reason = view is http:NotFound ? "the row was not found" : "reading the row or its files failed (logged above)");
+        return <http:InternalServerError>{body: {message: "The template was saved, but couldn't be loaded. Reload to see it."}};
+    }
+
+    # Deletes an onboarding email template, and its files when no other template uses the folder.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + version - The version the admin opened
+    # + return - 204 when deleted, 404 when it is gone, or 409 when it changed meanwhile
+    resource function delete onboarding\-email\-templates/[int id](http:RequestContext ctx, string version)
+        returns http:NoContent|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to delete an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        string customError = "Error deleting the onboarding email template";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        // Before any file is touched.
+        if row.version != version {
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        string? folder = row.documentLink;
+        if folder is string {
+            // The whole folder goes to the Drive account's trash; for People Ops that is final.
+            error? trashed = trashFolder(folder);
+            if trashed is error {
+                string filesError = "Couldn't delete the template's files. Nothing else was changed; try again.";
+                log:printError(filesError, trashed, id = id);
+                return <http:InternalServerError>{body: {message: filesError}};
+            }
+        }
+        boolean|error removed = database:deleteOnboardingEmailTemplate(id, version);
+        if removed is error {
+            log:printError(customError, removed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if !removed {
+            return <http:Conflict>{body: {message: TEMPLATE_STALE}};
+        }
+        log:printInfo("Onboarding email template deleted", countryCode = row.countryCode,
+                employmentType = row.employmentType, invokerEmail = userInfo.email);
+        return <http:NoContent>{};
+    }
+
+    # A template's subject and body filled in with a sample new joiner, as HR sees it before saving.
+    #
+    # + ctx - Request context
+    # + payload - The subject and body to fill in
+    # + return - The filled-in subject and body, or 400 naming a placeholder that can't be filled
+    resource function post onboarding\-email\-templates/preview(http:RequestContext ctx,
+            onboarding:TemplatePreviewRequest payload)
+        returns http:Ok|http:BadRequest|http:Forbidden|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to preview an onboarding email template",
+                    invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        onboarding:TemplatePreview|error preview = onboarding:previewTemplate(payload, time:utcToCivil(time:utcNow()).year);
+        if preview is error {
+            return <http:BadRequest>{body: {message: preview.message()}};
+        }
+        return <http:Ok>{body: preview};
+    }
+
+    # One of an onboarding email template's files.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because a
+    # single path parameter is decoded twice
+    # + return - The file; 404 when there is no such template, the name can't be a file's or there is no such file
+    resource function get onboarding\-email\-templates/[int id]/files/[string... path](http:RequestContext ctx)
+        returns http:Response|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to read an onboarding email template's file", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        string customError = "Error getting the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        drive:DriveFile[]|error stored = folderFiles(row.documentLink);
+        if stored is error {
+            log:printError(customError, stored, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        // Only a file the list shows is read, so a missing file is a 404 and not a Drive error. Of two
+        // files with the same name, the newest is read.
+        drive:DriveFile[] named = drive:filesNamed(stored, name);
+        if named.length() == 0 {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        byte[]|error content = drive:readFile(named[0]);
+        if content is error {
+            log:printError(customError, content, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return fileResponse(content, name);
+    }
+
+    # Adds a file to an onboarding email template, always inside the template's own folder.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + req - The upload, as JSON with the file's name and its content in base64
+    # + replace - Replace a file with the same name, rather than refusing it
+    # + return - The template's files; 400 for a bad file or one that takes the template over 20 MB; 404 when
+    # there is no such template; 409 when the name exists; or 413 when the file is over 10 MB
+    resource function put onboarding\-email\-templates/[int id]/files(http:RequestContext ctx, http:Request req,
+            boolean replace = false)
+        returns onboarding:TemplateFile[]|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:PayloadTooLarge|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to add a file to an onboarding email template", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        UploadedFile|http:BadRequest|http:PayloadTooLarge uploaded = uploadedFile(req);
+        if uploaded !is UploadedFile {
+            return uploaded;
+        }
+        UploadedFile file = uploaded;
+        string? nameProblem = documents:documentNameProblem(file.name);
+        if nameProblem is string {
+            return <http:BadRequest>{body: {message: nameProblem}};
+        }
+        string? contentType = documents:fileTypeOf(file.content, file.name);
+        if contentType is () {
+            return <http:BadRequest>{body: {message: documents:FILE_TYPE_MESSAGE}};
+        }
+        string customError = "Error saving the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        drive:DriveFile[]|error existing = folderFiles(row.documentLink);
+        if existing is error {
+            log:printError(customError, existing, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        onboarding:UploadProblem? problem = onboarding:uploadProblem(existing, file.name, file.content.length(), replace);
+        if problem is onboarding:UploadProblem {
+            if problem.kind == "EXISTS" {
+                return <http:Conflict>{body: {message: problem.message}};
+            }
+            return <http:BadRequest>{body: {message: problem.message}};
+        }
+        string|error written = saveTemplateFile(row, existing, file, contentType);
+        if written is error {
+            log:printError(customError, written, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        drive:DriveFile[]|error changed = folderFiles(written);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template file saved", templateId = id, invokerEmail = userInfo.email);
+        return onboarding:templateFiles(changed);
+    }
+
+    # Deletes one of an onboarding email template's files. A file that is already gone counts as deleted.
+    #
+    # + ctx - Request context
+    # + id - Template ID
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because a
+    # single path parameter is decoded twice
+    # + return - The template's files; or 404 when there is no such template or the name can't be a file's
+    resource function delete onboarding\-email\-templates/[int id]/files/[string... path](http:RequestContext ctx)
+        returns onboarding:TemplateFile[]|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:authorizedRoles.ADMIN_ROLE], userInfo.groups) {
+            log:printWarn("Unauthorized attempt to delete an onboarding email template's file", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: TEMPLATES_FORBIDDEN}};
+        }
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        string customError = "Error deleting the file";
+        database:OnboardingEmailTemplateRow|error? row = database:getOnboardingEmailTemplateById(id);
+        if row is error {
+            log:printError(customError, row, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        if row is () {
+            return <http:NotFound>{body: {message: TEMPLATE_NOT_FOUND}};
+        }
+        error? deleted = trashFilesNamed(row.documentLink, name);
+        if deleted is error {
+            log:printError(customError, deleted, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        drive:DriveFile[]|error changed = folderFiles(row.documentLink);
+        if changed is error {
+            log:printError(customError, changed, id = id);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        log:printInfo("Onboarding email template file deleted", templateId = id, invokerEmail = userInfo.email);
+        return onboarding:templateFiles(changed);
+    }
+
+    # A candidate's documents step, for the Careers app: where it stands, their saved personal details
+    # and their uploaded files. Before the onboarding email is sent, only its status.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents, or 404 when the application isn't a new joiner or isn't the candidate's
+    resource function get careers/new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        documents:CandidateDocuments|http:InternalServerError found = candidateDocumentsOrError(candidateVacancyId);
+        if found is http:InternalServerError {
+            return found;
+        }
+        // Personal details and identity files are not for a shared cache or the browser's history.
+        return <http:Ok>{body: found, headers: {"Cache-Control": "no-store, private"}};
+    }
+
+    # The onboarding email a candidate was sent, for the Careers app: its subject, body and the names of the
+    # files attached, as they went out. To and cc are left out.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The email, or 404 when the application isn't a new joiner, isn't the candidate's, or the email
+    # isn't sent yet
+    resource function get careers/new\-joiners/[int candidateVacancyId]/onboarding\-email(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        onboarding:CandidateOnboardingEmail|http:NotFound|http:InternalServerError email =
+            candidateOnboardingEmailOrError(candidateVacancyId);
+        if email !is onboarding:CandidateOnboardingEmail {
+            return email;
+        }
+        // It carries the candidate's name, so it is not for a shared cache or the browser's history.
+        return <http:Ok>{body: email, headers: {"Cache-Control": "no-store, private"}};
+    }
+
+    # Saves a candidate's personal details. Required fields may be empty until they mark it complete.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + details - The personal details form
+    # + return - The documents, 400 saying what to fix, 404 when the application isn't the candidate's
+    # or the step isn't open, or 409 when verified or being changed
+    resource function put careers/new\-joiners/[int candidateVacancyId]/documents/personal\-details(
+            http:RequestContext ctx, @http:Header {name: "x-candidate-email"} string candidateEmail,
+            documents:PersonalDetails details)
+        returns documents:CandidateDocuments|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        string? problem = documents:savedDetailsProblem(details);
+        if problem is string {
+            return <http:BadRequest>{body: {message: problem}};
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            _ = check lockOpenDocuments(candidateVacancyId);
+            check database:savePersonalDetails(candidateVacancyId, details.toJson(), candidateEmail.trim());
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        return candidateDocumentsOrError(candidateVacancyId);
+    }
+
+    # Uploads one of a candidate's files: a PDF, JPG, PNG, DOCX or XLSX of up to 10 MB, sent as JSON
+    # with its name and its content in base64. Its status goes to in progress before the file is stored, and
+    # stays as it was if storing fails.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + req - The upload
+    # + replace - Replace a file with the same name, rather than refusing it
+    # + return - The documents; 400 for a bad file or one too many; 404 when the application isn't the
+    # candidate's or the step isn't open; 409 when the name exists, or when verified or being changed;
+    # or 413 when the file is too large
+    resource function post careers/new\-joiners/[int candidateVacancyId]/documents/files(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail, http:Request req, boolean replace = false)
+        returns CandidateDocumentsOk|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict|http:PayloadTooLarge
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        UploadedFile|http:BadRequest|http:PayloadTooLarge uploaded = uploadedFile(req);
+        if uploaded !is UploadedFile {
+            return uploaded;
+        }
+        UploadedFile file = uploaded;
+        string? nameProblem = documents:documentNameProblem(file.name);
+        if nameProblem is string {
+            return <http:BadRequest>{body: {message: nameProblem}};
+        }
+        string? contentType = documents:fileTypeOf(file.content, file.name);
+        if contentType is () {
+            return <http:BadRequest>{body: {message: documents:FILE_TYPE_MESSAGE}};
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
+            drive:DriveFile[] existing = check folderFiles(locked.documentsFolder);
+            boolean exists = existing.map(stored => stored.name).indexOf(file.name) !is ();
+            if exists && !replace {
+                fail error DocumentsChangeError(string `A file named ${file.name} already exists`,
+                    status = http:STATUS_CONFLICT);
+            }
+            if !exists && existing.length() >= documents:MAX_FILES {
+                fail error DocumentsChangeError(documents:FILE_COUNT_MESSAGE, status = http:STATUS_BAD_REQUEST);
+            }
+            check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
+            string folder = check documentsFolder(candidateVacancyId, locked.documentsFolder);
+            string|error newId = drive:uploadFile(folder, file.name, file.content, contentType);
+            if newId is error {
+                // The rollback forgets a folder made just now, so it goes to trash rather than stay empty.
+                if locked.documentsFolder is () {
+                    error? trashed = trashFolder(folder);
+                    if trashed is error {
+                        log:printError("Couldn't move an unused documents folder to trash", trashed,
+                                candidateVacancyId = candidateVacancyId);
+                    }
+                }
+                fail newId;
+            }
+            // Only once the new file is in, so a failed upload never loses the old one. One that won't go
+            // to trash is logged and stays: the upload has happened, so it commits.
+            foreach error failure in drive:trashReplaced(existing, file.name, newId) {
+                log:printError("Couldn't move a replaced documents file to trash", failure,
+                        candidateVacancyId = candidateVacancyId);
+            }
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        documents:CandidateDocuments|http:InternalServerError changed = candidateDocumentsOrError(candidateVacancyId);
+        if changed is documents:CandidateDocuments {
+            return <CandidateDocumentsOk>{body: changed};
+        }
+        return changed;
+    }
+
+    # Deletes one of a candidate's files. Its status goes to in progress before the file is deleted, and
+    # stays as it was if deleting fails. A file that is already gone counts as deleted.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + path - The file's name, as the one segment after `files/`. A rest parameter, because a single path
+    # parameter is decoded twice: `100%25.pdf` would be refused and `a%2541.pdf` would name `aA.pdf`
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents; 404 when the application isn't the candidate's, the step isn't open or
+    # the name can't be a file's; or 409 when verified or being changed
+    resource function delete careers/new\-joiners/[int candidateVacancyId]/documents/files/[string... path](
+            http:RequestContext ctx, @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns documents:CandidateDocuments|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+        // No file can have a name the upload refuses.
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
+            check database:markDocumentsInProgress(candidateVacancyId, candidateEmail.trim());
+            check trashFilesNamed(locked.documentsFolder, name);
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        return candidateDocumentsOrError(candidateVacancyId);
+    }
+
+    # Marks a candidate's documents complete, ready for People Ops to verify, once every required
+    # personal details field is saved and at least one file is uploaded. Documents already marked
+    # complete stay so.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + candidateEmail - The email the candidate signed in to the Careers app with
+    # + return - The documents; 400 saying what is missing; 404 when the application isn't the
+    # candidate's or the step isn't open; or 409 when verified or being changed
+    resource function post careers/new\-joiners/[int candidateVacancyId]/documents/complete(http:RequestContext ctx,
+            @http:Header {name: "x-candidate-email"} string candidateEmail)
+        returns CandidateDocumentsOk|http:BadRequest|http:Forbidden|http:NotFound|http:Conflict
+            |http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        if !authorization:checkPermissions([authorization:CAREERS_APP_GROUP], userInfo.groups) {
+            log:printWarn("Caller is not the Careers app", invokerEmail = userInfo.email);
+            return <http:Forbidden>{body: {message: CAREERS_APP_ONLY}};
+        }
+        ats:NewJoiner|http:NotFound|http:InternalServerError joiner = candidateNewJoiner(candidateVacancyId, candidateEmail);
+        if joiner !is ats:NewJoiner {
+            return joiner;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockOpenDocuments(candidateVacancyId);
+            if locked.status != documents:READY {
+                drive:DriveFile[] files = check folderFiles(locked.documentsFolder);
+                string? missing = documents:missingForComplete(check savedPersonalDetails(locked), files.length());
+                if missing is string {
+                    fail error DocumentsChangeError(missing, status = http:STATUS_BAD_REQUEST);
+                }
+                check database:markDocumentsReady(candidateVacancyId, candidateEmail.trim());
+            }
+            check commit;
+        } on fail error failure {
+            return refusedDocumentsChange(candidateVacancyId, failure);
+        }
+        documents:CandidateDocuments|http:InternalServerError changed = candidateDocumentsOrError(candidateVacancyId);
+        if changed is documents:CandidateDocuments {
+            return <CandidateDocumentsOk>{body: changed};
+        }
+        return changed;
+    }
+
+    # A new joiner's documents for People Ops: where the step stands, the saved details, the uploaded
+    # files, who verified them and the joiner's recruiter. Before the onboarding email is sent, only the
+    # status.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # or 404 when the application isn't a new joiner
+    resource function get new\-joiners/[int candidateVacancyId]/documents(http:RequestContext ctx)
+        returns http:Ok|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+        documents:NewJoinerDocuments|http:NotFound|http:InternalServerError found =
+            newJoinerDocumentsOrError(candidateVacancyId);
+        if found !is documents:NewJoinerDocuments {
+            return found;
+        }
+        // Personal details and identity files are not for a shared cache or the browser's history.
+        return <http:Ok>{body: found, headers: {"Cache-Control": "no-store, private"}};
+    }
+
+    # One of a new joiner's uploaded files, for People Ops to open. PDFs and images show in the browser;
+    # other files download.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + path - The file's name, as the one segment after `files/`, URL-encoded. A rest parameter, because
+    # a single path parameter is decoded twice
+    # + return - The file; 403 when the caller is neither an admin nor the joiner's recruiter; or 404 when
+    # the application isn't a new joiner, the name can't be a file's or there is no such file
+    resource function get new\-joiners/[int candidateVacancyId]/documents/files/[string... path](
+            http:RequestContext ctx)
+        returns http:Response|http:Forbidden|http:NotFound|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+        if path.length() != 1 || documents:documentNameProblem(path[0]) is string {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        string name = path[0];
+        drive:DriveFile[]|error stored = candidateFiles(candidateVacancyId);
+        if stored is error {
+            string customError = "Error getting the file";
+            log:printError(customError, stored, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        // Only a file the list shows is read, so a missing file is a 404 and not a Drive error. Of two
+        // files with the same name, the newest is read.
+        drive:DriveFile[] named = drive:filesNamed(stored, name);
+        if named.length() == 0 {
+            return <http:NotFound>{body: {message: "File not found"}};
+        }
+        byte[]|error content = drive:readFile(named[0]);
+        if content is error {
+            string customError = "Error getting the file";
+            log:printError(customError, content, candidateVacancyId = candidateVacancyId);
+            return <http:InternalServerError>{body: {message: customError}};
+        }
+        return fileResponse(content, name);
+    }
+
+    # Verifies a new joiner's documents, once they are marked complete.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # 404 when the application isn't a new joiner or the step isn't open; or 409 when the documents aren't
+    # marked complete or are being changed
+    resource function post new\-joiners/[int candidateVacancyId]/documents/verification(http:RequestContext ctx)
+        returns NewJoinerDocumentsOk|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockForVerification(candidateVacancyId);
+            if documents:statusOf(locked.onboardingEmailStatus, locked.status) != documents:READY {
+                fail error DocumentsChangeError("Only documents marked complete can be verified",
+                        status = http:STATUS_CONFLICT);
+            }
+            check database:markDocumentsVerified(candidateVacancyId, userInfo.email);
+            check commit;
+        } on fail error failure {
+            return refusedVerification(candidateVacancyId, failure);
+        }
+        log:printInfo("New joiner's documents verified", verifiedBy = userInfo.email,
+                candidateVacancyId = candidateVacancyId);
+        return changedNewJoinerDocuments(candidateVacancyId);
+    }
+
+    # Undoes the verification of a new joiner's documents, putting them back in progress.
+    #
+    # + ctx - Request context
+    # + candidateVacancyId - ATS application ID of the new joiner
+    # + return - The documents; 403 when the caller is neither an admin nor the joiner's recruiter;
+    # 404 when the application isn't a new joiner or the step isn't open; or 409 when the documents
+    # aren't verified or are being changed
+    resource function delete new\-joiners/[int candidateVacancyId]/documents/verification(http:RequestContext ctx)
+        returns NewJoinerDocumentsOk|http:Forbidden|http:NotFound|http:Conflict|http:InternalServerError {
+
+        authorization:CustomJwtPayload|error userInfo = ctx.getWithType(authorization:HEADER_USER_INFO);
+        if userInfo is error {
+            return <http:InternalServerError>{body: {message: ERROR_USER_INFORMATION_HEADER_NOT_FOUND}};
+        }
+        http:Forbidden|http:NotFound|http:InternalServerError? denied = newJoinerAccess(userInfo, candidateVacancyId);
+        if denied !is () {
+            return denied;
+        }
+
+        // Any failure inside rolls the transaction back, which releases the row, and on fail answers.
+        transaction {
+            database:RecruitDocuments locked = check lockForVerification(candidateVacancyId);
+            if documents:statusOf(locked.onboardingEmailStatus, locked.status) != documents:VERIFIED {
+                fail error DocumentsChangeError("These documents aren't verified", status = http:STATUS_CONFLICT);
+            }
+            check database:undoDocumentsVerification(candidateVacancyId, userInfo.email);
+            check commit;
+        } on fail error failure {
+            return refusedVerification(candidateVacancyId, failure);
+        }
+        log:printInfo("New joiner's documents verification undone", undoneBy = userInfo.email,
+                candidateVacancyId = candidateVacancyId);
+        return changedNewJoinerDocuments(candidateVacancyId);
     }
 
     # Bulk-creates employees from an uploaded CSV file.

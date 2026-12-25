@@ -1804,3 +1804,183 @@ public type ReportingLineRow record {|
     # Last name of that additional report
     string? throughLastName = ();
 |};
+
+# Onboarding email for one country and employment type.
+public type OnboardingEmailTemplate record {|
+    # Template ID
+    int id;
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition: Internship, Permanent or Consultancy
+    string employmentType;
+    # Subject line, with placeholders such as <!-- [FIRST_NAME] -->
+    string subject;
+    # HTML body, with placeholders such as <!-- [FIRST_NAME] -->
+    string template;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+|};
+
+# A template with the same country and employment type already exists.
+public type DuplicateOnboardingEmailTemplateError distinct error;
+
+# What an admin edits on an onboarding email template.
+public type OnboardingEmailTemplateFields record {|
+    # Subject line, with placeholders such as <!-- [FIRST_NAME] -->
+    string subject;
+    # HTML body, with placeholders such as <!-- [FIRST_NAME] -->
+    string template;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+|};
+
+# A country new joiners can be hired in: an active hiring location's country.
+public type HiringCountry record {|
+    # Country code, as the ATS records it (for example "LK")
+    string code;
+    # The hiring location's name (for example "Sri Lanka")
+    string name;
+|};
+
+# An onboarding email template as listed, without its body.
+public type OnboardingEmailTemplateSummary record {|
+    # Template ID
+    int id;
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Subject line
+    string subject;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+    # Email of the admin who last changed it
+    string updatedBy;
+    # When it was last changed, to the second, in UTC
+    string updatedOn;
+|};
+
+# An onboarding email template as opened for editing.
+public type OnboardingEmailTemplateRow record {|
+    # Template ID
+    int id;
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Subject line
+    string subject;
+    # HTML body
+    string template;
+    # Link to the Google Drive folder whose files are attached, or () until the template has a file
+    string? documentLink;
+    # Addresses copied on the email, comma-separated
+    string? cc;
+    # Work email of the person responsible for this country and employment type
+    string? recruiter;
+    # Email of the admin who last changed it
+    string updatedBy;
+    # When it was last changed, to the second, in UTC
+    string updatedOn;
+    # Opaque change marker, kept to the microsecond; send it back to update or delete
+    string version;
+|};
+
+# The onboarding email kept for one new joiner in `recruit`.
+public type RecruitOnboardingEmail record {|
+    # What is saved: a draft's subject, body and cc, or the email as sent; () when nothing is
+    json onboardingEmail;
+    # `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT`, or () when nothing is saved
+    string? status;
+    # Who sent it, once sent
+    string? sentBy;
+    # When it was sent, "yyyy-MM-dd HH:mm:ss" in UTC, once sent
+    string? sentOn;
+|};
+
+# One onboarding email template's recruiter, as the database returns it.
+type OnboardingEmailRecruiterRow record {|
+    # Offer country, as the ATS records it (for example "LK")
+    string countryCode;
+    # Employment type from the job requisition
+    string employmentType;
+    # Work email of the recruiter
+    string recruiter;
+|};
+
+# One new joiner's saved onboarding email status, from `recruit`.
+type OnboardingEmailStatusRow record {|
+    # ATS application ID of the new joiner
+    int candidateVacancyId;
+    # `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT`
+    string status;
+|};
+
+# A `recruit` row's onboarding email as the database returns it, with the email as JSON text.
+type RecruitOnboardingEmailRow record {|
+    # The saved email as JSON text, or () when nothing is saved
+    string? onboardingEmail;
+    # `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT`, or () when nothing is saved
+    string? status;
+    # Who sent it, once sent
+    string? sentBy;
+    # When it was sent, in UTC, once sent
+    string? sentOn;
+|};
+
+# Another send holds the new joiner's row: their onboarding email is being sent right now.
+public type OnboardingEmailBusyError distinct error;
+
+# A new joiner's personal details and documents status, kept in `recruit`.
+public type RecruitDocuments record {|
+    # `ONBOARDING_EMAIL_DRAFT` or `ONBOARDING_EMAIL_SENT`, or () when no email is saved; documents
+    # open once it is sent
+    string? onboardingEmailStatus;
+    # The personal details form as saved; () when nothing is saved
+    json personalDetails;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`, or () when the joiner has not started
+    string? status;
+    # Who verified the documents, once verified
+    string? verifiedBy;
+    # When they were verified, "yyyy-MM-dd HH:mm:ss" in UTC, once verified
+    string? verifiedOn;
+    # Link to the new joiner's Google Drive folder, or () until their first upload
+    string? documentsFolder;
+|};
+
+# A `recruit` row's documents as the database returns it, with the details as JSON text.
+type RecruitDocumentsRow record {|
+    # The email status as stored: `DRAFT`, `SENT` or ()
+    string? onboardingEmailStatus;
+    # The saved details as JSON text, or () when nothing is saved
+    string? personalDetails;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`, or ()
+    string? status;
+    # Who verified the documents, once verified
+    string? verifiedBy;
+    # When they were verified, in UTC, once verified
+    string? verifiedOn;
+    # Link to the new joiner's Google Drive folder, or ()
+    string? documentsFolder;
+|};
+
+# One new joiner's documents status, from `recruit`.
+type DocumentsStatusRow record {|
+    # ATS application ID of the new joiner
+    int candidateVacancyId;
+    # `IN_PROGRESS`, `READY` or `VERIFIED`
+    string status;
+|};
+
+# Another request holds the new joiner's row: their documents are being changed right now.
+public type DocumentsBusyError distinct error;
