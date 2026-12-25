@@ -67,7 +67,7 @@ public type OnboardingEmailView record {|
     OnboardingEmailStatus status;
     # Who sent it, once sent
     string? sentBy;
-    # When it was sent, "yyyy-MM-dd HH:mm:ss", once sent
+    # When it was sent, "yyyy-MM-dd HH:mm:ss" in UTC, once sent
     string? sentOn;
     # Debug mode: the addresses every People App email goes to instead; empty when it is off
     string[] debugRecipients;
@@ -155,7 +155,7 @@ public type OnboardingEmailTemplateListItem record {|
     int fileCount;
     # Email of the admin who last changed it
     string updatedBy;
-    # When it was last changed, to the second
+    # When it was last changed, to the second, in UTC
     string updatedOn;
 |};
 
@@ -179,7 +179,7 @@ public type OnboardingEmailTemplateView record {|
     TemplateFile[] files;
     # Email of the admin who last changed it
     string updatedBy;
-    # When it was last changed, to the second
+    # When it was last changed, to the second, in UTC
     string updatedOn;
     # Opaque version, sent back with a change
     string version;

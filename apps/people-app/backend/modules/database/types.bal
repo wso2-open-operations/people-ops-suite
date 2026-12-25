@@ -1866,7 +1866,7 @@ public type OnboardingEmailTemplateSummary record {|
     string? recruiter;
     # Email of the admin who last changed it
     string updatedBy;
-    # When it was last changed, to the second
+    # When it was last changed, to the second, in UTC
     string updatedOn;
 |};
 
@@ -1890,7 +1890,7 @@ public type OnboardingEmailTemplateRow record {|
     string? recruiter;
     # Email of the admin who last changed it
     string updatedBy;
-    # When it was last changed, to the second
+    # When it was last changed, to the second, in UTC
     string updatedOn;
     # Opaque change marker, kept to the microsecond; send it back to update or delete
     string version;
@@ -1904,7 +1904,7 @@ public type RecruitOnboardingEmail record {|
     string? status;
     # Who sent it, once sent
     string? sentBy;
-    # When it was sent, "yyyy-MM-dd HH:mm:ss", once sent
+    # When it was sent, "yyyy-MM-dd HH:mm:ss" in UTC, once sent
     string? sentOn;
 |};
 
@@ -1934,7 +1934,7 @@ type RecruitOnboardingEmailRow record {|
     string? status;
     # Who sent it, once sent
     string? sentBy;
-    # When it was sent, once sent
+    # When it was sent, in UTC, once sent
     string? sentOn;
 |};
 
@@ -1952,7 +1952,7 @@ public type RecruitDocuments record {|
     string? status;
     # Who verified the documents, once verified
     string? verifiedBy;
-    # When they were verified, "yyyy-MM-dd HH:mm:ss", once verified
+    # When they were verified, "yyyy-MM-dd HH:mm:ss" in UTC, once verified
     string? verifiedOn;
     # Link to the new joiner's Google Drive folder, or () until their first upload
     string? documentsFolder;
@@ -1968,7 +1968,7 @@ type RecruitDocumentsRow record {|
     string? status;
     # Who verified the documents, once verified
     string? verifiedBy;
-    # When they were verified, once verified
+    # When they were verified, in UTC, once verified
     string? verifiedOn;
     # Link to the new joiner's Google Drive folder, or ()
     string? documentsFolder;

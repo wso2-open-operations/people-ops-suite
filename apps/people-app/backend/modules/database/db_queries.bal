@@ -3488,7 +3488,8 @@ isolated function getOnboardingEmailRecruitersQuery() returns sql:ParameterizedQ
      FROM onboarding_email_templates
      WHERE recruiter IS NOT NULL`;
 
-# List the onboarding email templates without their bodies.
+# List the onboarding email templates without their bodies. `updatedOn` is read as UTC, whatever
+# time zone the database runs in: a TIMESTAMP's Unix time is the value MySQL stores.
 #
 # + return - Parameterized query returning one summary per template
 isolated function getOnboardingEmailTemplatesQuery() returns sql:ParameterizedQuery =>
@@ -3501,11 +3502,13 @@ isolated function getOnboardingEmailTemplatesQuery() returns sql:ParameterizedQu
         cc,
         recruiter,
         updated_by AS updatedBy,
-        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s') AS updatedOn
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(updated_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS updatedOn
      FROM onboarding_email_templates
      ORDER BY country_code, employment_type`;
 
-# Fetch one onboarding email template, with its body and change marker.
+# Fetch one onboarding email template, with its body and change marker. `updatedOn` is read as
+# UTC. The change marker stays in the database's own time: it goes back to be compared with the row.
 #
 # + id - Template ID
 # + return - Parameterized query returning the template
@@ -3520,7 +3523,8 @@ isolated function getOnboardingEmailTemplateByIdQuery(int id) returns sql:Parame
         cc,
         recruiter,
         updated_by AS updatedBy,
-        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s') AS updatedOn,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(updated_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS updatedOn,
         DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') AS version
      FROM onboarding_email_templates
      WHERE id = ${id}`;
@@ -3595,7 +3599,8 @@ isolated function getHiringCountriesQuery() returns sql:ParameterizedQuery =>
 # The onboarding email kept for one new joiner.
 #
 # + candidateVacancyId - ATS application ID of the new joiner
-# The email is read as JSON text: the MySQL connector fails on a NULL JSON column read into json.
+# The email is read as JSON text: the MySQL connector fails on a NULL JSON column read into json. `sentOn` is
+# read as UTC, whatever time zone the database runs in.
 #
 # + return - Parameterized query returning what is saved, its status and when it was sent
 isolated function getRecruitOnboardingEmailQuery(int candidateVacancyId) returns sql:ParameterizedQuery =>
@@ -3603,7 +3608,8 @@ isolated function getRecruitOnboardingEmailQuery(int candidateVacancyId) returns
         CAST(onboarding_email AS CHAR) AS onboardingEmail,
         onboarding_email_status AS status,
         onboarding_email_sent_by AS sentBy,
-        DATE_FORMAT(onboarding_email_sent_on, '%Y-%m-%d %H:%i:%s') AS sentOn
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(onboarding_email_sent_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS sentOn
      FROM recruit
      WHERE candidate_vacancy_id = ${candidateVacancyId}`;
 
@@ -3689,7 +3695,8 @@ isolated function markOnboardingEmailSentQuery(int candidateVacancyId, json sent
 
 # The personal details and documents status kept for one new joiner, with the email status that
 # says whether documents are open. The details are read as JSON text: the MySQL connector fails on
-# a NULL JSON column read into json.
+# a NULL JSON column read into json. `verifiedOn` is read as UTC, whatever time zone the database
+# runs in.
 #
 # + candidateVacancyId - ATS application ID of the new joiner
 # + return - Parameterized query returning what is saved
@@ -3699,7 +3706,8 @@ isolated function getRecruitDocumentsQuery(int candidateVacancyId) returns sql:P
         CAST(personal_details AS CHAR) AS personalDetails,
         documents_status AS status,
         documents_verified_by AS verifiedBy,
-        DATE_FORMAT(documents_verified_on, '%Y-%m-%d %H:%i:%s') AS verifiedOn,
+        DATE_FORMAT(DATE_ADD('1970-01-01', INTERVAL FLOOR(UNIX_TIMESTAMP(documents_verified_on)) SECOND),
+            '%Y-%m-%d %H:%i:%s') AS verifiedOn,
         documents_folder AS documentsFolder
      FROM recruit
      WHERE candidate_vacancy_id = ${candidateVacancyId}`;

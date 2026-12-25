@@ -96,7 +96,7 @@ public type CandidateDocuments record {|
 # What HR sees of the documents step.
 #
 # + verifiedBy - Who verified the documents
-# + verifiedOn - When they were verified
+# + verifiedOn - When they were verified, `YYYY-MM-DD HH:mm:ss` (UTC)
 # + recruiter - The joiner's recruiter
 public type NewJoinerDocuments record {|
     *CandidateDocuments;
